@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Bảng màu kiểu iOS (systemGroupedBackground / label / systemBlue) -->
+    <color name="bg">#F2F2F7</color>
+    <color name="surface">#FFFFFF</color>
+    <color name="surface_muted">#E9E9EB</color>
+    <color name="text_primary">#000000</color>
+    <color name="text_secondary">#6D6D72</color>
+    <color name="accent">#007AFF</color>
+    <color name="on_accent">#FFFFFF</color>
+    <color name="border">#D8D8DC</color>
+    <color name="danger">#FF3B30</color>
+    <color name="icon_bg">#0A84FF</color>
+    <color name="tabbar">#E6FFFFFF</color>
+</resources>
