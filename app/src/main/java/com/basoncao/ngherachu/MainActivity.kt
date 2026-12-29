@@ -86,6 +86,7 @@ class MainActivity : Activity() {
     private var settingsTimestampSwitch: Switch? = null
     private var syncingTimestampSwitch = false
     private lateinit var openSourceButton: Button
+    private lateinit var watchButton: Button
     private lateinit var deleteResultButton: Button
     private lateinit var settingsPane: LinearLayout
     private lateinit var linkInput: EditText
@@ -840,6 +841,14 @@ class MainActivity : Activity() {
             DubbingService.cancel(this)
         }.apply { visibility = View.GONE }
         card.addView(cancelDubButton)
+        // Xem trực tiếp trong app: phụ đề + tiếng lồng chạy theo video,
+        // không cần ghép/xuất MP4 mới xem được.
+        watchButton = primaryButton("Xem trực tiếp") {
+            currentTranscript?.let {
+                startActivity(PlayerActivity.intent(this, it.id))
+            }
+        }.apply { visibility = View.GONE }
+        card.addView(watchButton)
         openSourceButton = secondaryButton("Mở link gốc") {
             currentTranscript?.sourceUrl?.let { openUrl(it) }
         }.apply {
@@ -1457,6 +1466,11 @@ class MainActivity : Activity() {
                     "API key riêng của anh (key lưu mã hóa trong máy). Mạng còn dùng khi tải model " +
                     "lần đầu, khi anh dán " +
                     "link để tải nội dung, hoặc kiểm tra/tải bản cập nhật.\n\n" +
+                    "Xem trực tiếp trong app từ thẻ kết quả (link YouTube/file): " +
+                    "phụ đề song ngữ/bản dịch/gốc đè lên hình, tiếng lồng đọc theo " +
+                    "từng đoạn, không cần ghép MP4 mới xem được. Xem link cần mạng; " +
+                    "phải nhận dạng (và dịch, nếu muốn tiếng lồng) xong trước, " +
+                    "không dịch thời gian thực.\n\n" +
                     "Dịch Anh–Việt (ML Kit offline hoặc Gemini), tạo MP4 lưu ở " +
                     "Downloads/NgheRaChu với âm thanh chọn được: lồng tiếng, tiếng gốc, " +
                     "hoặc cả hai track chọn khi xem (lồng tiếng mặc định); chất lượng " +
@@ -2811,6 +2825,16 @@ class MainActivity : Activity() {
         }
         openSourceButton.visibility =
             if (transcript.sourceUrl.isNullOrBlank()) View.GONE else View.VISIBLE
+        if (::watchButton.isInitialized) {
+            watchButton.visibility =
+                if (transcript.sourceUrl.isNullOrBlank() &&
+                    transcript.sourceUri.isNullOrBlank()
+                ) {
+                    View.GONE
+                } else {
+                    View.VISIBLE
+                }
+        }
         resultCard.visibility = View.VISIBLE
     }
 

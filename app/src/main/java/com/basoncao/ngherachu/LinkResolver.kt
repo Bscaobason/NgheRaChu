@@ -40,6 +40,14 @@ data class LinkPreview(
     val videoHeight: Int = 0,       // chiều cao luồng hình (lồng tiếng), 0 = chưa rõ
 )
 
+/** Luồng phát trực tiếp trong app: hình + tiếng gốc (tách hoặc chung). */
+data class PlaybackStreams(
+    val videoUrl: String,
+    val audioUrl: String?,      // null = luồng hình đã có tiếng
+    val title: String,
+    val videoHeight: Int = 0,
+)
+
 /** Logic phân loại link thuần, có unit test. */
 object LinkLogic {
 
@@ -393,6 +401,94 @@ object LinkResolver {
             serviceLabel = LinkLogic.serviceLabel(sourceUrl),
             formatLabel = "video H264" + if (height > 0) " ${height}p" else "",
             videoHeight = height,
+        )
+    }
+
+    /**
+     * Lấy luồng hình + tiếng gốc để xem trực tiếp trong app (không tải
+     * file). Hình theo chất lượng [quality] đã chọn trong Cài đặt, ưu
+     * tiên H264; hình/tiếng tách thì trình phát ghép hai luồng. Link
+     * media trực tiếp phát thẳng một luồng. Chạy ngoài UI thread.
+     */
+    fun resolvePlayback(
+        context: Context,
+        sourceUrl: String,
+        quality: DubVideoQuality = DubVideoQuality.P720,
+    ): PlaybackStreams {
+        ensureNetworkAllowed(context)
+        if (LinkLogic.classify(sourceUrl) == LinkLogic.Kind.DIRECT_MEDIA) {
+            return PlaybackStreams(
+                videoUrl = sourceUrl,
+                audioUrl = null,
+                title = LinkLogic.fileNameFromUrl(sourceUrl),
+            )
+        }
+        ensureExtractor()
+        val info = try {
+            val service = NewPipe.getServiceByUrl(sourceUrl)
+                ?: throw LinkException("Trang này không thuộc dịch vụ được hỗ trợ.")
+            StreamInfo.getInfo(service, sourceUrl)
+        } catch (e: LinkException) {
+            throw e
+        } catch (e: Exception) {
+            throw LinkException(friendlyError(e))
+        }
+        if (info.streamType == StreamType.LIVE_STREAM ||
+            info.streamType == StreamType.AUDIO_LIVE_STREAM
+        ) {
+            throw LinkException("Nội dung đang livestream nên chưa xem trực tiếp được.")
+        }
+        fun usable(streams: List<org.schabi.newpipe.extractor.stream.VideoStream>) =
+            streams.filter {
+                it.isUrl && it.content.isNotBlank() &&
+                    it.deliveryMethod == DeliveryMethod.PROGRESSIVE_HTTP
+            }
+        fun pick(
+            streams: List<org.schabi.newpipe.extractor.stream.VideoStream>,
+        ): org.schabi.newpipe.extractor.stream.VideoStream? {
+            val h264 = streams.filter { it.format == MediaFormat.MPEG_4 }
+            val pool = h264.ifEmpty { streams }
+            val index = LinkLogic.pickBestHeightIndex(
+                pool.map { it.height }, quality.maxHeight,
+            )
+            return if (index >= 0) pool[index] else null
+        }
+        val title = info.name?.takeIf { it.isNotBlank() } ?: "Video từ link"
+        val videoOnly = pick(usable(info.videoOnlyStreams ?: emptyList()))
+        if (videoOnly != null) {
+            val audio = (info.audioStreams ?: emptyList())
+                .filter {
+                    it.isUrl && it.content.isNotBlank() &&
+                        it.deliveryMethod == DeliveryMethod.PROGRESSIVE_HTTP
+                }
+                .minWithOrNull(
+                    compareBy(
+                        { if (it.format == MediaFormat.M4A) 0 else 1 },
+                        {
+                            val bitrate =
+                                if (it.averageBitrate > 0) it.averageBitrate else 96
+                            kotlin.math.abs(bitrate - 128)
+                        },
+                    ),
+                )
+            return PlaybackStreams(
+                videoUrl = videoOnly.content,
+                audioUrl = audio?.content,
+                title = title,
+                videoHeight = videoOnly.height,
+            )
+        }
+        val progressive = pick(usable(info.videoStreams ?: emptyList()))
+            ?: throw LinkException(
+                "Không tìm thấy luồng hình phát trực tiếp được. Video có " +
+                    "thể bị giới hạn, cần đăng nhập, hoặc YouTube vừa đổi " +
+                    "cách truy cập và app cần cập nhật bản mới.",
+            )
+        return PlaybackStreams(
+            videoUrl = progressive.content,
+            audioUrl = null,
+            title = title,
+            videoHeight = progressive.height,
         )
     }
 
