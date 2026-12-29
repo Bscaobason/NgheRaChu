@@ -12,6 +12,8 @@ object AppSettings {
     private const val KEY_LAST_UPDATE_CHECK = "last_update_check"
     private const val KEY_KEEP_TEMP = "keep_temp_link_file"
     private const val KEY_WIFI_ONLY = "link_wifi_only"
+    private const val KEY_TRANSLATE_ENGINE = "translate_engine"
+    private const val KEY_DUB_KEEP_ORIGINAL = "dub_keep_original"
 
     private fun prefs(context: Context) =
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -69,5 +71,27 @@ object AppSettings {
 
     fun setLinkWifiOnly(context: Context, wifiOnly: Boolean) {
         prefs(context).edit().putBoolean(KEY_WIFI_ONLY, wifiOnly).apply()
+    }
+
+    /** Cách dịch: "offline" (ML Kit trên máy) hoặc "gemini" (API key riêng). */
+    fun translateEngine(context: Context): String =
+        if (prefs(context).getString(KEY_TRANSLATE_ENGINE, null) == "gemini") {
+            "gemini"
+        } else {
+            "offline"
+        }
+
+    fun setTranslateEngine(context: Context, engine: String) {
+        prefs(context).edit()
+            .putString(KEY_TRANSLATE_ENGINE, if (engine == "gemini") "gemini" else "offline")
+            .apply()
+    }
+
+    /** Lồng tiếng: giữ tiếng gốc nhỏ ở nền (ducking). Mặc định bật. */
+    fun dubKeepOriginal(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_DUB_KEEP_ORIGINAL, true)
+
+    fun setDubKeepOriginal(context: Context, keep: Boolean) {
+        prefs(context).edit().putBoolean(KEY_DUB_KEEP_ORIGINAL, keep).apply()
     }
 }

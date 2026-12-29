@@ -68,7 +68,8 @@ class TranscriptStore(context: Context) {
                 JSONObject()
                     .put("s", segment.startSec)
                     .put("e", segment.endSec)
-                    .put("t", segment.text),
+                    .put("t", segment.text)
+                    .put("tt", segment.translatedText ?: JSONObject.NULL),
             )
         }
         return JSONObject()
@@ -79,6 +80,8 @@ class TranscriptStore(context: Context) {
             .put("source", t.sourceType)
             .put("duration", t.durationSec)
             .put("sourceUrl", t.sourceUrl ?: JSONObject.NULL)
+            .put("sourceUri", t.sourceUri ?: JSONObject.NULL)
+            .put("translatedLang", t.translatedLangCode ?: JSONObject.NULL)
             .put("segments", segments)
     }
 
@@ -91,6 +94,7 @@ class TranscriptStore(context: Context) {
                 startSec = item.optDouble("s", 0.0),
                 endSec = item.optDouble("e", 0.0),
                 text = item.optString("t"),
+                translatedText = item.optString("tt").takeIf { it.isNotBlank() },
             )
         }
         return Transcript(
@@ -102,6 +106,8 @@ class TranscriptStore(context: Context) {
             durationSec = obj.optDouble("duration", 0.0),
             segments = segments,
             sourceUrl = obj.optString("sourceUrl").takeIf { it.isNotBlank() },
+            sourceUri = obj.optString("sourceUri").takeIf { it.isNotBlank() },
+            translatedLangCode = obj.optString("translatedLang").takeIf { it.isNotBlank() },
         )
     }
 }

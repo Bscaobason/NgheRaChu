@@ -62,6 +62,40 @@ object TextExport {
         return sb.toString()
     }
 
+    /** SRT chỉ bản dịch (đoạn chưa dịch thì giữ bản gốc). */
+    fun toTranslatedSrt(transcript: Transcript): String =
+        toSrtSegments(transcript.segments.map { segment ->
+            segment.copy(text = segment.translatedText?.takeIf { it.isNotBlank() }
+                ?: segment.text)
+        })
+
+    /** SRT song ngữ: bản gốc ở dòng trên, bản dịch ở dòng dưới. */
+    fun toBilingualSrt(transcript: Transcript): String =
+        toSrtSegments(transcript.segments.map { segment ->
+            val translated = segment.translatedText?.takeIf { it.isNotBlank() }
+            segment.copy(
+                text = if (translated == null) segment.text
+                else segment.text + "\n" + translated,
+            )
+        })
+
+    private fun toSrtSegments(segments: List<Segment>): String {
+        val sb = StringBuilder()
+        var index = 1
+        for (segment in segments) {
+            val text = segment.text.trim()
+            if (text.isEmpty()) continue
+            val end = maxOf(segment.endSec, segment.startSec + 0.4)
+            sb.append(index++).append('\n')
+            sb.append(formatSrtTime(segment.startSec))
+                .append(" --> ")
+                .append(formatSrtTime(end))
+                .append('\n')
+            sb.append(text).append("\n\n")
+        }
+        return sb.toString()
+    }
+
     /** Tên file xuất an toàn từ tiêu đề. */
     fun safeFileBaseName(title: String): String {
         val cleaned = title

@@ -248,6 +248,7 @@ class TranscribeService : Service() {
                 durationSec = durationSec,
                 segments = segments,
                 sourceUrl = linkPreview?.sourceUrl,
+                sourceUri = if (linkPreview == null) initialUri.toString() else null,
             )
             store.save(transcript)
             JobManager.update(JobState.Done(transcript))

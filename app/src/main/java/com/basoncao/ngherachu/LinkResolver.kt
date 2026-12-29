@@ -312,6 +312,62 @@ object LinkResolver {
         )
     }
 
+    /**
+     * Lấy luồng hình để lồng tiếng: ưu tiên video-only H264 (MPEG_4)
+     * cao nhất không quá 720p để mux MP4 không cần nén lại; không có thì
+     * dùng luồng progressive (có cả tiếng) cao nhất không quá 720p.
+     * Chạy ngoài UI thread.
+     */
+    fun resolveVideoStream(context: Context, sourceUrl: String): LinkPreview {
+        ensureNetworkAllowed(context)
+        ensureExtractor()
+        val info = try {
+            val service = NewPipe.getServiceByUrl(sourceUrl)
+                ?: throw LinkException("Trang này không thuộc dịch vụ được hỗ trợ.")
+            StreamInfo.getInfo(service, sourceUrl)
+        } catch (e: LinkException) {
+            throw e
+        } catch (e: Exception) {
+            throw LinkException(friendlyError(e))
+        }
+        if (info.streamType == StreamType.LIVE_STREAM ||
+            info.streamType == StreamType.AUDIO_LIVE_STREAM
+        ) {
+            throw LinkException("Nội dung đang livestream nên chưa lồng tiếng được.")
+        }
+        val videoOnly = (info.videoOnlyStreams ?: emptyList()).filter { stream ->
+            stream.isUrl && stream.content.isNotBlank() &&
+                stream.deliveryMethod == DeliveryMethod.PROGRESSIVE_HTTP &&
+                stream.format == MediaFormat.MPEG_4
+        }
+        val progressive = (info.videoStreams ?: emptyList()).filter { stream ->
+            stream.isUrl && stream.content.isNotBlank() &&
+                stream.deliveryMethod == DeliveryMethod.PROGRESSIVE_HTTP &&
+                stream.format == MediaFormat.MPEG_4
+        }
+        fun pickHeight(height: Int): Int =
+            if (height in 1..720) height else if (height > 720) -height else 0
+        val chosenOnly = videoOnly.maxByOrNull { pickHeight(it.height) }
+        val chosen = chosenOnly ?: progressive.maxByOrNull { pickHeight(it.height) }
+            ?: throw LinkException(
+                "Không tìm thấy luồng hình H264 tải được để lồng tiếng. " +
+                    "Video có thể chỉ có định dạng VP9/AV1, bị giới hạn, hoặc " +
+                    "YouTube vừa đổi cách truy cập và app cần cập nhật bản mới.",
+            )
+        val height = chosen.height
+        return LinkPreview(
+            sourceUrl = sourceUrl,
+            title = info.name?.takeIf { it.isNotBlank() } ?: "Video từ link",
+            uploader = info.uploaderName ?: "",
+            durationSec = info.duration,
+            thumbnailUrl = info.thumbnails?.firstOrNull()?.url,
+            downloadUrl = chosen.content,
+            fileExtension = "mp4",
+            serviceLabel = LinkLogic.serviceLabel(sourceUrl),
+            formatLabel = "video H264" + if (height > 0) " ${height}p" else "",
+        )
+    }
+
     private fun friendlyError(e: Exception): String {
         val message = (e.message ?: "").lowercase()
         return when {

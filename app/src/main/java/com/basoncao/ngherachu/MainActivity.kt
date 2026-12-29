@@ -97,9 +97,24 @@ class MainActivity : Activity() {
     private lateinit var settingsInfo: TextView
     private var settingsLangButtons: Map<LangChoice, Button> = emptyMap()
     private var beamButtons: Map<Int, Button> = emptyMap()
+    private lateinit var translateButton: Button
+    private lateinit var dubButton: Button
+    private lateinit var dubStatus: TextView
+    private lateinit var dubProgress: ProgressBar
+    private lateinit var cancelDubButton: Button
+    private var translateEngineButtons: Map<String, Button> = emptyMap()
+    private lateinit var geminiKeyInput: EditText
+    private lateinit var geminiKeyStatus: TextView
+    @Volatile
+    private var translating = false
+    private val translateCancel = java.util.concurrent.atomic.AtomicBoolean(false)
 
     private val jobListener: (JobState) -> Unit = { state ->
         runOnUiThread { renderJobState(state) }
+    }
+
+    private val dubListener: (DubState) -> Unit = { state ->
+        runOnUiThread { renderDubState(state) }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -121,6 +136,7 @@ class MainActivity : Activity() {
         // chung: gắn listener là nhận ngay trạng thái/tiến độ/kết quả hiện
         // tại, kể cả khi giao diện vừa mở lại giữa chừng.
         JobManager.addListener(jobListener)
+        DubManager.addListener(dubListener)
         // Ghi trực tiếp đang chạy dở thì gắn giao diện mới vào phiên ghi cũ.
         liveRecorder?.let { recorder ->
             if (recorder.isRunning) {
@@ -211,6 +227,7 @@ class MainActivity : Activity() {
 
     override fun onDestroy() {
         JobManager.removeListener(jobListener)
+        DubManager.removeListener(dubListener)
         // Chỉ dừng ghi khi đóng hẳn app; Activity bị tạo lại (đổi cấu hình
         // ngoài configChanges) thì phiên ghi tiếp tục, giao diện mới gắn lại.
         if (isFinishing) {
@@ -608,6 +625,49 @@ class MainActivity : Activity() {
         row2.addView(actionButton("Xuất TXT") { exportResult(srt = false) })
         row2.addView(actionButton("Xuất SRT") { exportResult(srt = true) })
         card.addView(row2)
+        val row3 = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { topMargin = dp(8) }
+        }
+        translateButton = actionButton("Dịch") { translateResult() }
+        row3.addView(translateButton)
+        row3.addView(actionButton("SRT bản dịch") { exportTranslatedSrt(bilingual = false) })
+        card.addView(row3)
+        val row4 = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { topMargin = dp(8) }
+        }
+        row4.addView(actionButton("SRT song ngữ") { exportTranslatedSrt(bilingual = true) })
+        dubButton = actionButton("Tạo video lồng tiếng") { startDub() }
+        row4.addView(dubButton)
+        card.addView(row4)
+        dubStatus = text("", 14f, R.color.text_secondary).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { topMargin = dp(10) }
+            visibility = View.GONE
+        }
+        card.addView(dubStatus)
+        dubProgress = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+            max = 100
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { topMargin = dp(6) }
+            visibility = View.GONE
+        }
+        card.addView(dubProgress)
+        cancelDubButton = secondaryButton("Hủy lồng tiếng") {
+            DubbingService.cancel(this)
+        }.apply { visibility = View.GONE }
+        card.addView(cancelDubButton)
         openSourceButton = secondaryButton("Mở link gốc") {
             currentTranscript?.sourceUrl?.let { openUrl(it) }
         }.apply {
@@ -756,6 +816,92 @@ class MainActivity : Activity() {
             currentTranscript?.let { showTranscript(it) }
         }
 
+        // Dịch & lồng tiếng
+        val translate = sectionCard("Dịch & lồng tiếng")
+        translate.addView(
+            text("Cách dịch Anh ↔ Việt", 15f, R.color.text_primary).apply {
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                ).apply { topMargin = dp(12) }
+            },
+        )
+        val engineRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            background = rounded(R.color.surface_muted, null, 12)
+            setPadding(dp(3), dp(3), dp(3), dp(3))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { topMargin = dp(8) }
+        }
+        translateEngineButtons = mapOf(
+            "offline" to "Offline ML Kit",
+            "gemini" to "Gemini",
+        ).mapValues { (engine, label) ->
+            Button(this).apply {
+                text = label
+                isAllCaps = false
+                layoutParams = LinearLayout.LayoutParams(
+                    0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f,
+                )
+                setOnClickListener {
+                    AppSettings.setTranslateEngine(this@MainActivity, engine)
+                    refreshTranslateEngineButtons()
+                }
+            }.also { engineRow.addView(it) }
+        }
+        translate.addView(engineRow)
+        translate.addView(
+            text(
+                "Offline ML Kit dịch ngay trên máy (lần đầu cần mạng tải model " +
+                    "khoảng 30 MB). Gemini dịch hay hơn, hiểu thuật ngữ, nhưng " +
+                    "văn bản đoạn sẽ được gửi lên Google và cần API key riêng.",
+                13f, R.color.text_secondary,
+            ),
+        )
+        geminiKeyInput = EditText(this).apply {
+            hint = "Dán API key Gemini (AIza…)"
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or
+                android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+            background = rounded(R.color.surface_muted, R.color.border, 12)
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { topMargin = dp(12) }
+        }
+        translate.addView(geminiKeyInput)
+        val keyRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { topMargin = dp(8) }
+        }
+        keyRow.addView(actionButton("Lưu API key") { saveGeminiKey() })
+        keyRow.addView(actionButton("Xóa API key") {
+            SecureKeyStore.clearGeminiKey(this)
+            geminiKeyInput.setText("")
+            refreshGeminiKeyStatus()
+            toast("Đã xóa API key Gemini khỏi máy.")
+        })
+        translate.addView(keyRow)
+        geminiKeyStatus = text("", 13f, R.color.text_secondary).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { topMargin = dp(8) }
+        }
+        translate.addView(geminiKeyStatus)
+        switchRow(
+            translate,
+            "Giữ tiếng gốc nhỏ ở nền",
+            "Khi lồng tiếng, tiếng gốc còn khoảng 15% âm lượng kiểu thuyết minh. " +
+                "Tắt thì thay hẳn bằng tiếng dịch.",
+            AppSettings.dubKeepOriginal(this),
+        ) { value -> AppSettings.setDubKeepOriginal(this, value) }
+
         // Link
         val link = sectionCard("Link video/audio")
         switchRow(
@@ -877,9 +1023,13 @@ class MainActivity : Activity() {
             text(
                 "Chuyển video/audio tiếng Việt và tiếng Anh thành văn bản ngay trên điện thoại, " +
                     "dùng TinyASR của Telegram (model Anh–Việt nhúng sẵn trong app) và Silero VAD.\n\n" +
-                    "Riêng tư: nhận dạng chạy hoàn toàn trên máy. Âm thanh ghi trực tiếp, file trên " +
-                    "máy và văn bản kết quả không rời khỏi điện thoại. Mạng chỉ dùng khi anh dán " +
+                    "Riêng tư: nhận dạng chạy hoàn toàn trên máy. Âm thanh ghi trực tiếp và file " +
+                    "trên máy không rời khỏi điện thoại. Dịch Offline ML Kit cũng chạy trên máy; " +
+                    "chỉ khi anh chọn dịch Gemini, văn bản đoạn mới được gửi lên Google bằng " +
+                    "API key riêng của anh (key lưu mã hóa trong máy). Mạng còn dùng khi anh dán " +
                     "link để tải nội dung, hoặc kiểm tra/tải bản cập nhật.\n\n" +
+                    "Dịch Anh–Việt (ML Kit offline hoặc Gemini), đọc bản dịch bằng giọng của máy " +
+                    "và ghép vào video thành MP4 lồng tiếng lưu ở Downloads/NgheRaChu.\n\n" +
                     "Link YouTube/SoundCloud/PeerTube/Bandcamp dùng NewPipeExtractor, chỉ lấy " +
                     "luồng tiếng. Chỉ dùng với nội dung anh có quyền sử dụng.\n\n" +
                     "Mã nguồn mở GPL-3.0. TinyASR: GPL-3.0-or-later · Silero VAD: MIT · " +
@@ -919,6 +1069,8 @@ class MainActivity : Activity() {
     private fun refreshSettingsInfo() {
         if (!::settingsInfo.isInitialized) return
         refreshBeamButtons()
+        refreshTranslateEngineButtons()
+        refreshGeminiKeyStatus()
         selectLang(langChoice)
         val store = TranscriptStore(this)
         val historyCount = store.list().size
@@ -1089,11 +1241,29 @@ class MainActivity : Activity() {
                 .format(Date(transcript.createdAtMillis))
         val showTimes = AppSettings.showTimestamps(this)
         resultText.text = transcript.segments.joinToString("\n\n") { segment ->
-            if (showTimes) {
+            val head = if (showTimes) {
                 "[${TextExport.formatClock(segment.startSec)}] ${segment.text}"
             } else {
                 segment.text
             }
+            val translated = segment.translatedText?.takeIf { it.isNotBlank() }
+            if (translated == null) head else head + "\n→ " + translated
+        }
+        if (::translateButton.isInitialized) {
+            val targetLabel = if (transcript.targetLangCode == "vi") {
+                "tiếng Việt"
+            } else {
+                "English"
+            }
+            translateButton.text = if (transcript.hasTranslation) {
+                "Dịch lại sang $targetLabel"
+            } else {
+                "Dịch sang $targetLabel"
+            }
+            translateButton.isEnabled = !translating
+        }
+        if (::dubButton.isInitialized) {
+            dubButton.isEnabled = !DubManager.isRunning
         }
         openSourceButton.visibility =
             if (transcript.sourceUrl.isNullOrBlank()) View.GONE else View.VISIBLE
@@ -1360,6 +1530,206 @@ class MainActivity : Activity() {
         )
         LiveSession.recorder = recorder
         recorder.start()
+    }
+
+    private fun refreshTranslateEngineButtons() {
+        val current = AppSettings.translateEngine(this)
+        for ((engine, button) in translateEngineButtons) {
+            val selected = engine == current
+            button.background = if (selected) {
+                rounded(R.color.surface, R.color.border, 9)
+            } else {
+                rounded(android.R.color.transparent, null, 9)
+            }
+            button.setTextColor(
+                color(if (selected) R.color.text_primary else R.color.text_secondary),
+            )
+            button.typeface = if (selected) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+        }
+    }
+
+    private fun refreshGeminiKeyStatus() {
+        if (!::geminiKeyStatus.isInitialized) return
+        geminiKeyStatus.text = if (SecureKeyStore.hasGeminiKey(this)) {
+            "Đã lưu API key Gemini (mã hóa trong máy, không hiện lại). " +
+                "Dán key mới và bấm Lưu để thay."
+        } else {
+            "Chưa có API key Gemini. Lấy key miễn phí tại Google AI Studio, " +
+                "dán vào ô trên rồi bấm Lưu. Key chỉ lưu mã hóa trên máy này."
+        }
+    }
+
+    private fun saveGeminiKey() {
+        val key = geminiKeyInput.text?.toString().orEmpty().trim()
+        if (key.isBlank()) {
+            toast("Hãy dán API key Gemini trước.")
+            return
+        }
+        try {
+            SecureKeyStore.saveGeminiKey(this, key)
+            geminiKeyInput.setText("")
+            AppSettings.setTranslateEngine(this, "gemini")
+            refreshTranslateEngineButtons()
+            refreshGeminiKeyStatus()
+            toast("Đã lưu API key và chuyển cách dịch sang Gemini.")
+        } catch (e: Exception) {
+            toast("Lưu API key thất bại: ${e.message}")
+        }
+    }
+
+    private fun translateResult() {
+        val transcript = currentTranscript ?: return
+        if (translating) return
+        if (AppSettings.translateEngine(this) == "gemini" &&
+            !SecureKeyStore.hasGeminiKey(this)
+        ) {
+            AlertDialog.Builder(this)
+                .setTitle("Chưa có API key Gemini")
+                .setMessage(
+                    "Cách dịch đang chọn là Gemini nhưng chưa lưu API key. " +
+                        "Anh nhập key trong Cài đặt → Dịch & lồng tiếng, " +
+                        "hoặc chuyển sang Offline ML Kit.",
+                )
+                .setPositiveButton("Mở Cài đặt") { _, _ -> selectTab(Tab.SETTINGS) }
+                .setNegativeButton("Để sau", null)
+                .show()
+            return
+        }
+        translating = true
+        translateCancel.set(false)
+        translateButton.isEnabled = false
+        dubStatus.visibility = View.VISIBLE
+        dubStatus.text = "Đang dịch…"
+        Thread {
+            try {
+                val translated = Translator.translate(
+                    applicationContext, transcript,
+                    isCancelled = { translateCancel.get() },
+                ) { stage, progress ->
+                    runOnUiThread {
+                        dubStatus.text = stage +
+                            if (progress >= 0f) " ${(progress * 100).toInt()}%" else ""
+                    }
+                }
+                TranscriptStore(applicationContext).save(translated)
+                runOnUiThread {
+                    translating = false
+                    showTranscript(translated)
+                    dubStatus.text = "Đã dịch xong. Bấm “Tạo video lồng tiếng” " +
+                        "để ghép tiếng dịch vào video."
+                    toast("Đã dịch xong.")
+                }
+            } catch (e: MediaDecoder.CancelledException) {
+                runOnUiThread {
+                    translating = false
+                    translateButton.isEnabled = true
+                    dubStatus.text = "Đã hủy dịch."
+                }
+            } catch (e: Exception) {
+                runOnUiThread {
+                    translating = false
+                    translateButton.isEnabled = true
+                    dubStatus.text = e.message ?: "Dịch thất bại."
+                }
+            }
+        }.start()
+    }
+
+    private fun exportTranslatedSrt(bilingual: Boolean) {
+        val transcript = currentTranscript ?: return
+        if (!transcript.hasTranslation) {
+            toast("Chưa có bản dịch. Hãy bấm Dịch trước.")
+            return
+        }
+        pendingExportText = if (bilingual) {
+            TextExport.toBilingualSrt(transcript)
+        } else {
+            TextExport.toTranslatedSrt(transcript)
+        }
+        val suffix = if (bilingual) "-song-ngu.srt" else "-ban-dich.srt"
+        val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "text/plain"
+            putExtra(
+                Intent.EXTRA_TITLE,
+                TextExport.safeFileBaseName(transcript.title) + suffix,
+            )
+        }
+        startActivityForResult(intent, REQUEST_EXPORT)
+    }
+
+    private fun startDub() {
+        val transcript = currentTranscript ?: return
+        if (DubManager.isRunning) {
+            toast("Đang tạo một video lồng tiếng khác, hãy chờ xong hoặc hủy trước.")
+            return
+        }
+        if (!transcript.hasTranslation) {
+            toast("Hãy bấm Dịch trước, có bản dịch rồi mới lồng tiếng được.")
+            return
+        }
+        if (transcript.sourceUrl.isNullOrBlank() && transcript.sourceUri.isNullOrBlank()) {
+            AlertDialog.Builder(this)
+                .setTitle("Chưa có video gốc")
+                .setMessage(
+                    "Bản ghi này không gắn với video gốc (ghi trực tiếp hoặc " +
+                        "lịch sử cũ) nên chưa ghép tiếng được. Hãy xử lý từ " +
+                        "link YouTube hoặc chọn file video.",
+                )
+                .setPositiveButton("Đã hiểu", null)
+                .show()
+            return
+        }
+        if (Build.VERSION.SDK_INT >= 33 &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), REQUEST_NOTIFICATIONS)
+        }
+        DubbingService.start(this, transcript.id)
+    }
+
+    private fun renderDubState(state: DubState) {
+        if (!::dubStatus.isInitialized) return
+        when (state) {
+            is DubState.Idle -> {
+                dubProgress.visibility = View.GONE
+                cancelDubButton.visibility = View.GONE
+            }
+            is DubState.Running -> {
+                dubStatus.visibility = View.VISIBLE
+                dubStatus.text = "${state.title}\n${state.stage}" +
+                    if (state.progress >= 0f) " ${(state.progress * 100).toInt()}%" else ""
+                dubProgress.visibility = View.VISIBLE
+                dubProgress.isIndeterminate = state.progress < 0f
+                if (state.progress >= 0f) {
+                    dubProgress.progress = (state.progress * 100).toInt()
+                }
+                cancelDubButton.visibility = View.VISIBLE
+                dubButton.isEnabled = false
+            }
+            is DubState.Done -> {
+                dubStatus.visibility = View.VISIBLE
+                dubStatus.text = state.message
+                dubProgress.visibility = View.GONE
+                cancelDubButton.visibility = View.GONE
+                dubButton.isEnabled = true
+            }
+            is DubState.Error -> {
+                dubStatus.visibility = View.VISIBLE
+                dubStatus.text = state.message
+                dubProgress.visibility = View.GONE
+                cancelDubButton.visibility = View.GONE
+                dubButton.isEnabled = true
+            }
+            is DubState.Cancelled -> {
+                dubStatus.visibility = View.VISIBLE
+                dubStatus.text = "Đã hủy tạo video lồng tiếng."
+                dubProgress.visibility = View.GONE
+                cancelDubButton.visibility = View.GONE
+                dubButton.isEnabled = true
+            }
+        }
     }
 
     private fun copyResult() {

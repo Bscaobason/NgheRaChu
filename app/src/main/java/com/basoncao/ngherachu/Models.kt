@@ -17,6 +17,7 @@ data class Segment(
     val startSec: Double,
     val endSec: Double,
     val text: String,
+    val translatedText: String? = null,
 )
 
 /** Một từ do engine trả về, trước khi gom thành đoạn. */
@@ -37,9 +38,18 @@ data class Transcript(
     val durationSec: Double,
     val segments: List<Segment>,
     val sourceUrl: String? = null, // link gốc nếu xử lý từ link
+    val sourceUri: String? = null, // file local (để lồng tiếng lại), nếu còn quyền đọc
+    val translatedLangCode: String? = null, // "vi"/"en" của bản dịch đã lưu
 ) {
     val plainText: String
         get() = segments.joinToString("\n") { it.text }.trim()
+
+    val hasTranslation: Boolean
+        get() = segments.any { !it.translatedText.isNullOrBlank() }
+
+    /** Ngôn ngữ đích khi dịch: ngược với ngôn ngữ gốc. */
+    val targetLangCode: String
+        get() = if (langCode == "en") "vi" else "en"
 
     val langLabel: String
         get() = if (langCode == "en") "English" else "Tiếng Việt"
