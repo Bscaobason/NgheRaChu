@@ -124,3 +124,24 @@ trên điện thoại của anh Sơn.
 - Tải về `cacheDir/updates`, kiểm tra dung lượng đúng asset, đúng package,
   phiên bản mới hơn và **cùng chứng chỉ ký** với bản đang cài, rồi mở trình
   cài đặt hệ thống qua ContentProvider tự viết (`ApkFileProvider`).
+
+## Dịch + lồng tiếng (1.1.0)
+
+- ML Kit Translate `com.google.mlkit:translate:17.0.3` (kiểm chứng
+  29/12/2026 theo tài liệu ML Kit): `Translation.getClient(TranslatorOptions)`,
+  `downloadModelIfNeeded(DownloadConditions)`, `translate(text)` trả
+  `Task<String>`, chờ bằng `Tasks.await`. Model tải lần đầu qua Play
+  services; chưa kiểm chứng trên máy thật (Honor Magic V3 có Google
+  services hay không, giọng/model tải được không).
+- Gemini REST: `POST https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-lite:generateContent`,
+  header `x-goog-api-key`, `generationConfig.responseMimeType=application/json`,
+  đọc `candidates[0].content.parts[].text`. Dịch theo lô, bắt buộc trả
+  mảng JSON đúng số đoạn; parse bằng parser thuần trong TranslateLogic.
+  API key lưu mã hóa AES-GCM bằng Android Keystore (SecureKeyStore).
+- TTS: `TextToSpeech.synthesizeToFile(text, Bundle, File, utteranceId)` +
+  `UtteranceProgressListener`; WAV PCM16/8 đọc thủ công, resample 22050 Hz.
+  Chưa kiểm chứng giọng tiếng Việt trên máy thật.
+- Ghép video: luồng hình H264 (MPEG_4) từ `StreamInfo.videoOnlyStreams`
+  (fallback `videoStreams`), cao nhất ≤720p; AAC encode MediaCodec,
+  mux MP4 MediaMuxer copy video track. VP9/AV1 bị từ chối rõ ràng.
+  Xuất Downloads/NgheRaChu qua MediaStore (API 29+).
