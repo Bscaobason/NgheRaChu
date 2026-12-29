@@ -86,6 +86,88 @@ class CustomVoiceLogicTest {
     }
 
     @Test
+    fun tokensTextSkipsMultiCodepointPhonemes() {
+        // Config piper1-gpl có phoneme nhiều ký tự (nguyên âm đôi,
+        // dấu thanh tổ hợp): bảng token sherpa chỉ chứa một code point.
+        val tokens = PiperConfigLogic.tokensText(
+            mapOf(
+                "_" to 0, "^" to 1, "$" to 2, "a" to 3,
+                "a\u02d0" to 4, "\u02c8a" to 5, " " to 6,
+            ),
+        )
+        assertEquals("_ 0\n^ 1\n$ 2\na 3\n", tokens)
+    }
+
+    @Test
+    fun parseRequiresBosEosPadAndSpeakers() {
+        val info = PiperConfigLogic.parse(piperJson())
+        assertEquals(1, info.numSpeakers)
+        assertEquals("Vietnamese", info.languageName)
+        // Thiếu ^/$ thì chặn ngay lúc nhập.
+        assertConfigFails(
+            """{"audio":{"sample_rate":22050},"espeak":{"voice":"vi"},""" +
+                """"phoneme_id_map":{"_":[0],"a":[1],"b":[2],"c":[3],""" +
+                """"d":[4],"e":[5],"f":[6],"g":[7],"h":[8],"i":[9],"j":[10]}}""",
+        )
+    }
+
+    @Test
+    fun onnxMetadataStampAndReadRoundtrip() {
+        // ONNX tối thiểu: trường 1 (ir_version, varint) + trường 7
+        // (graph, length-delimited) + metadata cũ phải bị thay.
+        fun varint(value: Long): ByteArray {
+            var remaining = value
+            val bytes = mutableListOf<Byte>()
+            while (true) {
+                val bits = (remaining and 0x7F).toInt()
+                remaining = remaining ushr 7
+                if (remaining == 0L) {
+                    bytes += bits.toByte(); break
+                }
+                bytes += (bits or 0x80).toByte()
+            }
+            return bytes.toByteArray()
+        }
+        fun field(number: Int, payload: ByteArray): ByteArray =
+            varint((number shl 3 or 2).toLong()) +
+                varint(payload.size.toLong()) + payload
+        val graph = ByteArray(1000) { (it % 251).toByte() }
+        val oldEntry = field(1, "comment".toByteArray()) +
+            field(2, "old".toByteArray())
+        val onnx = varint((1 shl 3 or 0).toLong()) + varint(8) +
+            field(7, graph) + field(14, oldEntry)
+        val info = PiperConfigLogic.parse(piperJson())
+        // File thô chưa đóng metadata sherpa.
+        assertFalse(
+            OnnxPiperMetadata.isStamped(
+                OnnxPiperMetadata.readMetadata(
+                    java.io.ByteArrayInputStream(onnx),
+                ),
+                info,
+            ),
+        )
+        val out = java.io.ByteArrayOutputStream()
+        OnnxPiperMetadata.stamp(
+            java.io.ByteArrayInputStream(onnx), out,
+            OnnxPiperMetadata.requiredMetadata(info),
+        )
+        val stamped = out.toByteArray()
+        val metadata = OnnxPiperMetadata.readMetadata(
+            java.io.ByteArrayInputStream(stamped),
+        )
+        assertTrue(OnnxPiperMetadata.isStamped(metadata, info))
+        assertEquals("piper", metadata["comment"])
+        assertEquals("22050", metadata["sample_rate"])
+        assertEquals("1", metadata["n_speakers"])
+        // Trường graph giữ nguyên byte-for-byte.
+        assertTrue(
+            stamped.toList().windowed(graph.size).any {
+                it == graph.toList()
+            },
+        )
+    }
+
+    @Test
     fun prettyNameAndSlug() {
         assertEquals("Banmai", PiperConfigLogic.prettyName("banmai.onnx"))
         assertEquals(

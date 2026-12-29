@@ -31,6 +31,58 @@ class VoiceLogicTest {
     }
 
     @Test
+    fun systemVoiceLabelsDistinctNoGenericTail() {
+        // Ảnh máy thật 29/12: nhiều giọng trùng nhãn "... · offline · local".
+        val vifLocal = VoiceLogic.systemVoiceLabel(
+            "vi-vn-x-vif-local", "vi-VN", networkRequired = false,
+        )
+        val gftLocal = VoiceLogic.systemVoiceLabel(
+            "vi-vn-x-gft-local", "vi-VN", networkRequired = false,
+        )
+        val vifNetwork = VoiceLogic.systemVoiceLabel(
+            "vi-vn-x-vif-network", "vi-VN", networkRequired = true,
+        )
+        assertTrue(vifLocal.contains("vif"))
+        assertTrue(vifLocal.contains("nữ"))
+        assertTrue(gftLocal.contains("gft"))
+        assertTrue(vifLocal != gftLocal)
+        assertTrue(vifLocal != vifNetwork)
+        for (label in listOf(vifLocal, gftLocal, vifNetwork)) {
+            assertFalse(label.contains("local"))
+            assertFalse(label.contains("language"))
+            assertFalse(label.contains("network"))
+        }
+        assertEquals(
+            "sfg-1",
+            VoiceLogic.voiceShortCode("en-us-x-sfg#female_1", "en-US"),
+        )
+        assertEquals(
+            "iom-2",
+            VoiceLogic.voiceShortCode("en-us-x-iom#male_2", "en-US"),
+        )
+        val gb = VoiceLogic.systemVoiceLabel(
+            "en-gb-x-gba-local", "en-GB", networkRequired = false,
+        )
+        val us = VoiceLogic.systemVoiceLabel(
+            "en-us-x-gba-local", "en-US", networkRequired = false,
+        )
+        assertTrue(gb.contains("(GB)"))
+        assertTrue(gb != us)
+    }
+
+    @Test
+    fun uniqueLabelsNumbersDuplicates() {
+        assertEquals(
+            listOf("A", "B", "A (2)", "A (3)"),
+            VoiceLogic.uniqueLabels(listOf("A", "B", "A", "A")),
+        )
+        assertEquals(
+            listOf("A", "B"),
+            VoiceLogic.uniqueLabels(listOf("A", "B")),
+        )
+    }
+
+    @Test
     fun matchesLangByPrefix() {
         assertTrue(VoiceLogic.matchesLang("vi-VN", "vi"))
         assertTrue(VoiceLogic.matchesLang("en-GB", "en"))

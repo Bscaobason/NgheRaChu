@@ -82,4 +82,31 @@ class PlayerLogicTest {
         assertEquals(1f, WatchAudioMode.ORIGINAL.originalVolume)
         assertEquals(0.15f, WatchAudioMode.BOTH.originalVolume)
     }
+
+    @Test
+    fun dubbedKeepsOriginalUntilDubReady() {
+        // Chưa sẵn sàng tiếng lồng: không tắt tiếng gốc, tránh im lặng.
+        assertEquals(
+            1f,
+            PlayerLogic.effectiveOriginalVolume(WatchAudioMode.DUBBED, false),
+        )
+        assertEquals(
+            0f,
+            PlayerLogic.effectiveOriginalVolume(WatchAudioMode.DUBBED, true),
+        )
+        assertEquals(
+            1f,
+            PlayerLogic.effectiveOriginalVolume(WatchAudioMode.ORIGINAL, false),
+        )
+        assertEquals(
+            0.15f,
+            PlayerLogic.effectiveOriginalVolume(WatchAudioMode.BOTH, false),
+        )
+    }
+
+    @Test
+    fun dubStartOffsetWhenLate() {
+        assertEquals(0, PlayerLogic.dubStartOffsetMs(segments[1], 3.8))
+        assertEquals(1500, PlayerLogic.dubStartOffsetMs(segments[1], 5.5))
+    }
 }
