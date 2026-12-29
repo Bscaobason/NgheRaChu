@@ -3,6 +3,7 @@ package com.basoncao.ngherachu
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
+import org.schabi.newpipe.extractor.MediaFormat
 import org.schabi.newpipe.extractor.NewPipe
 import org.schabi.newpipe.extractor.downloader.Downloader
 import org.schabi.newpipe.extractor.downloader.Request
@@ -153,9 +154,10 @@ object LinkResolver {
                     "phần chuyển thành chữ vẫn chạy trên máy.",
             )
         val capabilities = manager.getNetworkCapabilities(network)
-        val hasInternet = capabilities?.hasCapability(
+            ?: throw LinkException("Mạng hiện tại không vào được Internet. Hãy kiểm tra lại kết nối.")
+        val hasInternet = capabilities.hasCapability(
             NetworkCapabilities.NET_CAPABILITY_INTERNET,
-        ) == true
+        )
         if (!hasInternet) {
             throw LinkException("Mạng hiện tại không vào được Internet. Hãy kiểm tra lại kết nối.")
         }
@@ -268,18 +270,20 @@ object LinkResolver {
         }
 
         // Ưu tiên m4a/aac (MediaCodec giải mã chắc chắn), bitrate vừa đủ cho ASR.
-        fun formatRank(formatName: String?): Int = when (formatName) {
-            "M4A" -> 0
-            "MP3" -> 1
-            "OGG" -> 2
-            "OPUS" -> 3
-            "WEBMA_OPUS" -> 4
-            "WEBMA" -> 5
+        // So sánh enum trực tiếp: MediaFormat tự khai báo trường name nên
+        // format.name bị Kotlin báo ambiguity với Enum.name.
+        fun formatRank(format: MediaFormat?): Int = when (format) {
+            MediaFormat.M4A -> 0
+            MediaFormat.MP3 -> 1
+            MediaFormat.OGG -> 2
+            MediaFormat.OPUS -> 3
+            MediaFormat.WEBMA_OPUS -> 4
+            MediaFormat.WEBMA -> 5
             else -> 6
         }
         val chosen = audioStreams.minWithOrNull(
             compareBy(
-                { formatRank(it.format?.name) },
+                { formatRank(it.format) },
                 {
                     val bitrate = if (it.averageBitrate > 0) it.averageBitrate else 96
                     kotlin.math.abs(bitrate - 128)
@@ -287,12 +291,11 @@ object LinkResolver {
             ),
         ) ?: throw LinkException("Không chọn được luồng tiếng phù hợp.")
 
-        val formatName = chosen.format?.name ?: "M4A"
-        val extension = when (formatName) {
-            "M4A" -> "m4a"
-            "MP3" -> "mp3"
-            "OGG" -> "ogg"
-            "OPUS", "WEBMA_OPUS", "WEBMA" -> "webm"
+        val extension = when (chosen.format) {
+            MediaFormat.M4A -> "m4a"
+            MediaFormat.MP3 -> "mp3"
+            MediaFormat.OGG -> "ogg"
+            MediaFormat.OPUS, MediaFormat.WEBMA_OPUS, MediaFormat.WEBMA -> "webm"
             else -> "m4a"
         }
         val bitrate = chosen.averageBitrate
@@ -359,7 +362,7 @@ object LinkResolver {
                 readTimeout = 30_000
                 instanceFollowRedirects = true
                 requestMethod = request.httpMethod()
-                setRequestProperty("User-Agent", USER_AGENT)
+                setRequestProperty("User-Agent", LinkResolver.USER_AGENT)
                 request.headers()?.forEach { (name, values) ->
                     values.forEach { value -> addRequestProperty(name, value) }
                 }

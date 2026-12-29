@@ -999,7 +999,8 @@ class MainActivity : Activity() {
             if (preview.isNotEmpty()) {
                 card.addView(text(preview, 14f, R.color.text_secondary))
             }
-            if (!item.sourceUrl.isNullOrBlank()) {
+            val sourceUrl = item.sourceUrl
+            if (!sourceUrl.isNullOrBlank()) {
                 card.addView(Button(this).apply {
                     text = "Mở link gốc"
                     isAllCaps = false
@@ -1009,7 +1010,7 @@ class MainActivity : Activity() {
                         LinearLayout.LayoutParams.WRAP_CONTENT,
                         LinearLayout.LayoutParams.WRAP_CONTENT,
                     ).apply { gravity = Gravity.START }
-                    setOnClickListener { openUrl(item.sourceUrl) }
+                    setOnClickListener { openUrl(sourceUrl) }
                 })
             }
             val deleteButton = Button(this).apply {
