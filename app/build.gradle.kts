@@ -46,7 +46,9 @@ android {
                 storeFile = File(keystorePath!!)
                 storePassword = keystorePassword
                 keyAlias = keyAliasName
-                keyPassword = keyPassword
+                // this. bắt buộc: không có nó, keyPassword bên phải là thuộc
+                // tính của SigningConfig (null) chứ không phải biến môi trường.
+                this.keyPassword = keyPassword
             }
         }
     }
