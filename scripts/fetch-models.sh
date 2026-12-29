@@ -19,7 +19,7 @@ MODELS=(
 for entry in "${MODELS[@]}"; do
   file="${entry%%:*}"
   min_bytes="${entry##*:}"
-  target="$DEST/$file"
+  target="$DEST/${file%.gz}.gzipdata"
   if [ -f "$target" ]; then
     size="$(stat -c%s "$target" 2>/dev/null || stat -f%z "$target")"
     if [ "$size" -ge "$min_bytes" ] && gzip -t "$target" 2>/dev/null; then

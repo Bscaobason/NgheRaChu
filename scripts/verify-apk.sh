@@ -20,10 +20,10 @@ echo "$LISTING" | grep -E "assets/models/|lib/arm64" || true
 
 fail=0
 for required in \
-  "assets/models/vi.tzf.gz" \
-  "assets/models/en-ru-uk.tzf.gz" \
-  "assets/models/silero_vad.onnx.gz" \
-  "assets/models/tinylid.bin.gz" \
+  "assets/models/vi.tzf.gzipdata" \
+  "assets/models/en-ru-uk.tzf.gzipdata" \
+  "assets/models/silero_vad.onnx.gzipdata" \
+  "assets/models/tinylid.bin.gzipdata" \
   "lib/arm64-v8a/libngherachu.so"; do
   if ! echo "$LISTING" | grep -q "$required"; then
     echo "LỖI: APK thiếu $required" >&2
