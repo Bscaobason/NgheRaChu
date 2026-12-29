@@ -65,10 +65,12 @@ jobs:
       - name: Tải model Anh–Việt nhúng sẵn
         run: bash scripts/fetch-models.sh
 
+      # Gradle 8.14.3: Kotlin 2.5.0/AGP 8.13.0 cần Gradle 8.14 trở lên
+      # (NewPipeExtractor metadata Kotlin 2.5.0, xem build.gradle.kts gốc).
       - name: Cài Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: '8.9'
+          gradle-version: '8.14.3'
 
       - name: Chuẩn bị khóa ký cố định (bắt buộc)
         env:
