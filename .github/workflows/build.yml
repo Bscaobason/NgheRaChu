@@ -60,10 +60,10 @@ jobs:
           key: cargo-tinyasr-${{ env.TINYASR_COMMIT }}
 
       - name: Build TinyASR native (libtinyasr.a arm64)
-        run: scripts/build-native.sh
+        run: bash scripts/build-native.sh
 
       - name: Tải model Anh–Việt nhúng sẵn
-        run: scripts/fetch-models.sh
+        run: bash scripts/fetch-models.sh
 
       - name: Cài Gradle
         uses: gradle/actions/setup-gradle@v4
@@ -106,7 +106,7 @@ jobs:
           ls -lh NgheRaChu-1.0.0.apk
 
       - name: Kiểm chứng APK (model, arm64, quyền, endpoint)
-        run: scripts/verify-apk.sh NgheRaChu-1.0.0.apk
+        run: bash scripts/verify-apk.sh NgheRaChu-1.0.0.apk
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
