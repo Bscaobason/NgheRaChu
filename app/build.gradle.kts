@@ -25,8 +25,8 @@ android {
         applicationId = "com.basoncao.ngherachu"
         minSdk = 26
         targetSdk = 35
-        versionCode = 4
-        versionName = "1.3.0"
+        versionCode = 5
+        versionName = "1.3.1"
 
         // Chỉ arm64-v8a: thư viện TinyASR build cho aarch64-linux-android.
         ndk {
