@@ -92,15 +92,30 @@ object PiperCatalog {
 /** Logic thuần chọn/đặt tên giọng, có unit test. */
 object VoiceLogic {
 
-    /** Đoán nam/nữ từ tên giọng hệ thống (Google TTS hay chứa female/male). */
+    /**
+     * Đoán nam/nữ từ tên giọng hệ thống. Google TTS đặt tên kiểu
+     * "vi-vn-x-vif-network" (vif = nữ), "en-us-x-sfg#female_1" (sfg = nữ),
+     * "en-us-x-iom#male_2" (iom = nam); mã khác như "gft" không rõ giới
+     * nên để trống, tránh nhận nhầm. Chỉ khớp nguyên token mã giọng,
+     * không khớp chuỗi con tùy tiện.
+     */
     fun genderLabel(voiceName: String): String {
         val n = voiceName.lowercase(Locale.ROOT)
+        val tokens = n.split('-', '#', '_').filter { it.isNotEmpty() }
         return when {
-            "female" in n || "-f-" in n || n.endsWith("-f") -> "nữ"
-            "male" in n || "-m-" in n || n.endsWith("-m") -> "nam"
+            "female" in n || "-f-" in n || n.endsWith("-f") ||
+                tokens.any { it in FEMALE_VOICE_CODES } -> "nữ"
+            "male" in n || "-m-" in n || n.endsWith("-m") ||
+                tokens.any { it in MALE_VOICE_CODES } -> "nam"
             else -> ""
         }
     }
+
+    /** Mã giọng Google TTS đã biết là nữ (vif: Việt nữ, sfg: Anh nữ). */
+    private val FEMALE_VOICE_CODES = setOf("vif", "sfg")
+
+    /** Mã giọng Google TTS đã biết là nam (iom: Anh nam). */
+    private val MALE_VOICE_CODES = setOf("iom")
 
     /** Tên dễ hiểu cho giọng hệ thống: ngôn ngữ + nam/nữ + offline/online. */
     fun systemVoiceLabel(
