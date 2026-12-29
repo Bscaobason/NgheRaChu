@@ -12,9 +12,9 @@ plugins {
 val keystorePath: String? = System.getenv("ANDROID_KEYSTORE_PATH")?.takeIf { it.isNotBlank() }
 val keystorePassword: String? = System.getenv("ANDROID_KEYSTORE_PASSWORD")?.takeIf { it.isNotBlank() }
 val keyAliasName: String? = System.getenv("ANDROID_KEY_ALIAS")?.takeIf { it.isNotBlank() }
-val keyPassword: String? = System.getenv("ANDROID_KEY_PASSWORD")?.takeIf { it.isNotBlank() }
+val keyPasswordValue: String? = System.getenv("ANDROID_KEY_PASSWORD")?.takeIf { it.isNotBlank() }
 val hasReleaseSigning = keystorePath != null && File(keystorePath).isFile &&
-    keystorePassword != null && keyAliasName != null && keyPassword != null
+    keystorePassword != null && keyAliasName != null && keyPasswordValue != null
 
 android {
     namespace = "com.basoncao.ngherachu"
@@ -46,9 +46,9 @@ android {
                 storeFile = File(keystorePath!!)
                 storePassword = keystorePassword
                 keyAlias = keyAliasName
-                // this. bắt buộc: không có nó, keyPassword bên phải là thuộc
-                // tính của SigningConfig (null) chứ không phải biến môi trường.
-                this.keyPassword = keyPassword
+                // Biến môi trường phải khác tên thuộc tính: trùng tên thì
+                // vế phải bị hiểu là thuộc tính SigningConfig (null).
+                keyPassword = keyPasswordValue
             }
         }
     }
