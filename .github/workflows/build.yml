@@ -69,9 +69,8 @@ jobs:
       - name: Build TinyASR native (libtinyasr.a arm64)
         run: bash scripts/build-native.sh
 
-      - name: Tải model Anh–Việt nhúng sẵn
-        run: bash scripts/fetch-models.sh
-
+      # Từ 1.2.0 model không nhúng trong APK nữa (app tải lần đầu),
+      # CI không tải model vào assets.
       # Gradle 8.14.3: Kotlin 2.5.0/AGP 8.13.0 cần Gradle 8.14 trở lên
       # (NewPipeExtractor metadata Kotlin 2.5.0, xem build.gradle.kts gốc).
       - name: Cài Gradle
@@ -123,6 +122,15 @@ jobs:
             exit 1
           fi
 
+      # AAR sherpa-onnx chính thức (giọng Piper ONNX), ghim v1.13.8.
+      # Chỉ đóng gói arm64-v8a nhờ abiFilters trong app/build.gradle.kts.
+      - name: Tải sherpa-onnx AAR v1.13.8
+        run: |
+          mkdir -p app/libs
+          curl -fL --retry 3 -o app/libs/sherpa-onnx-1.13.8.aar \
+            https://github.com/k2-fsa/sherpa-onnx/releases/download/v1.13.8/sherpa-onnx-1.13.8.aar
+          ls -lh app/libs/sherpa-onnx-1.13.8.aar
+
       - name: Chạy unit test
         run: gradle testDebugUnitTest --stacktrace
 
@@ -132,7 +140,7 @@ jobs:
           cp app/build/outputs/apk/release/app-release.apk "NgheRaChu-${VERSION}.apk"
           ls -lh "NgheRaChu-${VERSION}.apk"
 
-      - name: Kiểm chứng APK (model, arm64, quyền, endpoint)
+      - name: Kiểm chứng APK (không nhúng model, arm64, quyền, endpoint)
         run: bash scripts/verify-apk.sh "NgheRaChu-${VERSION}.apk"
 
       - name: Upload APK
@@ -154,6 +162,6 @@ jobs:
           else
             gh release create "v${VERSION}" "NgheRaChu-${VERSION}.apk" \
               --title "NgheRaChữ ${VERSION}" \
-              --notes "Chuyển video, audio và link YouTube tiếng Anh/tiếng Việt thành văn bản ngay trên điện thoại (TinyASR offline, nhúng sẵn 2 model Anh–Việt). Dịch Anh–Việt bằng ML Kit offline hoặc Gemini (API key riêng), đọc bản dịch và ghép vào video thành MP4 lồng tiếng. Ghi trực tiếp, xuất TXT/SRT, lịch sử, cài đặt, cập nhật trong app, tối ưu máy gập."
+              --notes "Chuyển video, audio và link YouTube tiếng Anh/tiếng Việt thành văn bản ngay trên điện thoại (TinyASR offline, model Anh–Việt tải lần đầu cho APK nhẹ). Dịch Anh–Việt bằng ML Kit offline hoặc Gemini (API key riêng), đọc bản dịch và ghép vào video thành MP4 lồng tiếng, chọn chất lượng video 360p–1080p/Cao nhất, phụ đề mềm tắt/bật được. Ghi trực tiếp, xuất TXT/SRT, lịch sử, cài đặt, cập nhật trong app, tối ưu máy gập."
           fi
           gh release view "v${VERSION}" --json url,assets
