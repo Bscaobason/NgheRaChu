@@ -21,18 +21,18 @@ import java.util.concurrent.TimeUnit
  * Dịch đoạn transcript Anh <-> Việt theo cách đã chọn trong Cài đặt:
  * - "offline": ML Kit Translate chạy trên máy (model tải lần đầu khi dùng,
  *   sau đó dịch offline; văn bản không rời điện thoại).
- * - "gemini": Gemini API bằng API key riêng của người dùng (lưu mã hóa
- *   Keystore). Văn bản đoạn được gửi lên Google để dịch; key không ghi log.
+ * - "gemini": Gemini API bằng các API key riêng của người dùng (lưu mã
+ *   hóa Keystore, tự chuyển key khi một key hết hạn mức/không hợp lệ).
+ *   Văn bản đoạn được gửi lên Google để dịch; key không ghi log.
  * Chạy ngoài UI thread.
  */
 object Translator {
 
     class TranslateException(message: String) : Exception(message)
 
-    private const val GEMINI_MODEL = "gemini-2.5-flash-lite"
-    private const val GEMINI_ENDPOINT =
-        "https://generativelanguage.googleapis.com/v1beta/models/" +
-            "$GEMINI_MODEL:generateContent"
+    /** Lỗi HTTP Gemini kèm mã + chi tiết để quyết định chuyển model. */
+    private class GeminiHttpException(val code: Int, val detail: String) :
+        Exception(detail)
 
     /**
      * Dịch toàn bộ đoạn của [transcript] sang ngôn ngữ ngược lại.
@@ -121,36 +121,161 @@ object Translator {
         isCancelled: () -> Boolean,
         onProgress: (String, Float) -> Unit,
     ): List<String> {
-        val apiKey = SecureKeyStore.geminiKey(context)
-            ?: throw TranslateException(
+        val keys = SecureKeyStore.geminiKeys(context)
+        if (keys.isEmpty()) {
+            throw TranslateException(
                 "Chưa có API key Gemini. Hãy nhập key trong Cài đặt → Dịch & lồng tiếng, " +
                     "hoặc chuyển cách dịch sang “Offline ML Kit”.",
             )
+        }
         val sourceName = if (source == "vi") "tiếng Việt" else "tiếng Anh"
         val targetName = if (target == "vi") "tiếng Việt" else "tiếng Anh"
         val result = MutableList(texts.size) { "" }
+        // Model đang dùng trong lượt dịch này: bắt đầu 3.5, nếu tài khoản
+        // chưa được cấp (404 truy cập model) thì chuyển 3.1 với cùng key
+        // (không tính là key lỗi). Cả hai model đều bị từ chối với một key
+        // thì key đó bị bỏ qua luôn, key tiếp theo thử lại từ model chính
+        // vì có thể thuộc tài khoản/dự án khác.
+        var model = GeminiModelLogic.PRIMARY_MODEL
+        // Model đã thử với key hiện tại (để biết đã thử cả hai chưa).
+        val triedModels = mutableListOf<String>()
+        // Key bắt đầu thử: key dùng được gần nhất. Quy tắc thử một lần:
+        // trong một lượt dịch, key nào đã lỗi thì bỏ qua hẳn cho mọi lô
+        // còn lại, không quay vòng thử lại; hết key chưa thử thì báo lỗi.
+        var keyIndex = SecureKeyStore.lastGoodIndex(context)
+            .coerceIn(0, keys.lastIndex)
+        val failedKeys = mutableSetOf<Int>()
+        val keyFailures = mutableListOf<String>()
         val batches = TranslateLogic.batches(texts)
         for ((batchIndex, range) in batches.withIndex()) {
             if (isCancelled()) throw MediaDecoder.CancelledException()
+            val progress = batchIndex.toFloat() / batches.size.coerceAtLeast(1)
             onProgress(
                 "Đang dịch bằng Gemini (lô ${batchIndex + 1}/${batches.size})…",
-                batchIndex.toFloat() / batches.size.coerceAtLeast(1),
+                progress,
             )
             val batchTexts = range.map { texts[it] }
-            val translated = geminiBatch(apiKey, batchTexts, sourceName, targetName)
+            val order = GeminiKeyLogic.remainingOrder(keys.size, keyIndex, failedKeys)
+            if (order.isEmpty()) {
+                throw TranslateException(allKeysFailedMessage(keys.size, keyFailures))
+            }
+            var translated: List<String>? = null
+            var attemptPos = 0
+            while (translated == null) {
+                if (isCancelled()) throw MediaDecoder.CancelledException()
+                val currentKey = order[attemptPos]
+                try {
+                    if (model !in triedModels) triedModels += model
+                    translated = geminiBatch(
+                        keys[currentKey].key, batchTexts, sourceName, targetName, model,
+                    )
+                    keyIndex = currentKey
+                    SecureKeyStore.setLastGoodIndex(context, currentKey)
+                    SecureKeyStore.updateKeyStatus(
+                        context, currentKey, GeminiKeyLogic.STATUS_OK,
+                    )
+                } catch (e: GeminiHttpException) {
+                    when (GeminiKeyLogic.classifyFailure(e.code, e.detail)) {
+                        GeminiKeyLogic.FailureAction.SWITCH_MODEL -> {
+                            val fallback = GeminiModelLogic.nextModel(triedModels)
+                            if (fallback != null) {
+                                model = fallback
+                                triedModels += model
+                                onProgress(
+                                    "Tài khoản chưa được cấp " +
+                                        "${GeminiModelLogic.displayName(triedModels.first())}, " +
+                                        "đang chuyển sang " +
+                                        "${GeminiModelLogic.displayName(model)}…",
+                                    progress,
+                                )
+                                // Thử lại cùng key với model còn lại.
+                            } else {
+                                // Cả hai model đều lỗi truy cập với key này:
+                                // bỏ qua key luôn, không thử lại nữa.
+                                failedKeys += currentKey
+                                keyFailures += "Key ${currentKey + 1} " +
+                                    "(${GeminiKeyLogic.masked(keys[currentKey].key)}): " +
+                                    "cả hai model Gemini đều không được cấp " +
+                                    "quyền truy cập (lỗi 404)"
+                                attemptPos++
+                                if (attemptPos >= order.size) {
+                                    throw TranslateException(
+                                        allKeysFailedMessage(keys.size, keyFailures),
+                                    )
+                                }
+                                // Key tiếp theo có thể thuộc tài khoản khác:
+                                // thử lại từ model chính.
+                                model = GeminiModelLogic.PRIMARY_MODEL
+                                triedModels.clear()
+                                onProgress(
+                                    "Key ${currentKey + 1}/${keys.size} không dùng " +
+                                        "được với cả hai model, đang thử key " +
+                                        "${order[attemptPos] + 1}/${keys.size}…",
+                                    progress,
+                                )
+                            }
+                        }
+                        GeminiKeyLogic.FailureAction.ROTATE_QUOTA,
+                        GeminiKeyLogic.FailureAction.ROTATE_INVALID -> {
+                            val action = GeminiKeyLogic.classifyFailure(e.code, e.detail)
+                            SecureKeyStore.updateKeyStatus(
+                                context, currentKey, GeminiKeyLogic.statusFor(action),
+                            )
+                            // Bỏ qua hẳn key này cho phần còn lại của lượt dịch.
+                            failedKeys += currentKey
+                            keyFailures += "Key ${currentKey + 1} " +
+                                "(${GeminiKeyLogic.masked(keys[currentKey].key)}): " +
+                                if (action == GeminiKeyLogic.FailureAction.ROTATE_QUOTA) {
+                                    "hết hạn mức/tần suất (lỗi 429)"
+                                } else {
+                                    "không hợp lệ hoặc bị từ chối (lỗi ${e.code})"
+                                }
+                            attemptPos++
+                            if (attemptPos >= order.size) {
+                                throw TranslateException(
+                                    allKeysFailedMessage(keys.size, keyFailures),
+                                )
+                            }
+                            // Key mới chỉ mới thử model hiện tại; nếu model
+                            // này bị từ chối (404) thì vẫn còn model còn lại.
+                            triedModels.clear()
+                            triedModels += model
+                            onProgress(
+                                "Key ${currentKey + 1}/${keys.size} không dùng được, " +
+                                    "đang thử key ${order[attemptPos] + 1}/${keys.size}…",
+                                progress,
+                            )
+                        }
+                        GeminiKeyLogic.FailureAction.STOP -> throw TranslateException(
+                            geminiErrorMessage(e.code, e.detail, triedModels),
+                        )
+                    }
+                }
+            }
+            val done = translated
+                ?: throw TranslateException("Dịch Gemini thất bại không rõ nguyên nhân.")
             range.forEachIndexed { offset, index ->
-                result[index] = translated[offset]
+                result[index] = done[offset]
             }
         }
         onProgress("Đã dịch xong.", 1f)
         return result
     }
 
+    /** Báo lỗi khi mọi key đều đã thử một lần và không key nào dùng được. */
+    private fun allKeysFailedMessage(keyCount: Int, failures: List<String>): String =
+        "Không còn API key Gemini nào dùng được trong lượt dịch này " +
+            "(mỗi key chỉ thử một lần, tổng $keyCount key). " +
+            failures.joinToString("; ") + ". " +
+            "Hãy kiểm tra/thêm key trong Cài đặt → Dịch & lồng tiếng, " +
+            "chờ hạn mức hồi lại, hoặc chuyển cách dịch sang “Offline ML Kit”."
+
     private fun geminiBatch(
         apiKey: String,
         texts: List<String>,
         sourceName: String,
         targetName: String,
+        model: String,
     ): List<String> {
         val inputJson = JSONArray(texts).toString()
         val prompt = """
@@ -175,13 +300,15 @@ object Translator {
             )
             .put(
                 "generationConfig",
+                // Không đặt temperature/topK/topP: Gemini 3.5 không hỗ trợ
+                // giá trị tùy chỉnh cho các tham số lấy mẫu này.
                 JSONObject()
-                    .put("temperature", 0.2)
                     .put("responseMimeType", "application/json"),
             )
             .toString()
 
-        val connection = (URL(GEMINI_ENDPOINT).openConnection() as HttpURLConnection).apply {
+        val connection = (URL(GeminiModelLogic.endpoint(model))
+            .openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
             connectTimeout = 20_000
             readTimeout = 120_000
@@ -208,7 +335,13 @@ object Translator {
         }
 
         if (code !in 200..299) {
-            throw TranslateException(geminiErrorMessage(code, responseText))
+            val detail = try {
+                JSONObject(responseText).optJSONObject("error")
+                    ?.optString("message").orEmpty()
+            } catch (_: Exception) {
+                ""
+            }
+            throw GeminiHttpException(code, detail)
         }
         val outputText = try {
             val root = JSONObject(responseText)
@@ -232,14 +365,20 @@ object Translator {
             )
     }
 
-    private fun geminiErrorMessage(code: Int, responseText: String): String {
-        val detail = try {
-            JSONObject(responseText).optJSONObject("error")
-                ?.optString("message").orEmpty()
-        } catch (_: Exception) {
+    private fun geminiErrorMessage(
+        code: Int,
+        detail: String,
+        triedModels: List<String>,
+    ): String {
+        val tried = if (triedModels.isEmpty()) {
             ""
+        } else {
+            " Đã thử model: " +
+                triedModels.joinToString(", ") { GeminiModelLogic.displayName(it) } +
+                "."
         }
-        val suffix = " Anh có thể chuyển cách dịch sang “Offline ML Kit” trong Cài đặt."
+        val suffix = tried +
+            " Anh có thể chuyển cách dịch sang “Offline ML Kit” trong Cài đặt."
         return when {
             code == 400 && ("API key" in detail || "api key" in detail.lowercase()) ->
                 "API key Gemini không hợp lệ. Hãy kiểm tra lại key trong Cài đặt." + suffix

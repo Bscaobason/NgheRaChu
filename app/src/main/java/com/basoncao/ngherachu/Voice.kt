@@ -117,26 +117,71 @@ object VoiceLogic {
     /** Mã giọng Google TTS đã biết là nam (iom: Anh nam). */
     private val MALE_VOICE_CODES = setOf("iom")
 
-    /** Tên dễ hiểu cho giọng hệ thống: ngôn ngữ + nam/nữ + offline/online. */
+    /**
+     * Mã ngắn phân biệt từng giọng hệ thống, lấy từ tên gốc của máy:
+     * "vi-vn-x-vif-network" -> "vif", "vi-vn-x-gft-local" -> "gft",
+     * "en-us-x-sfg#female_1" -> "sfg-1", "en-us-x-iom#male_2" -> "iom-2".
+     * Bỏ các token vô nghĩa (x/local/network/language/female/male và
+     * mã ngôn ngữ/vùng) vốn làm mọi giọng trông giống hệt nhau.
+     * Tên không còn token nào phân biệt được thì giữ nguyên tên gốc.
+     */
+    fun voiceShortCode(voiceName: String, localeTag: String): String {
+        val localeParts = localeTag.lowercase(Locale.ROOT)
+            .split('-', '_').filter { it.isNotEmpty() }.toSet()
+        val generic = setOf("x", "local", "network", "language", "female", "male")
+        val meaningful = voiceName.lowercase(Locale.ROOT)
+            .split('-', '#', '_')
+            .filter { it.isNotEmpty() && it !in generic && it !in localeParts }
+        return if (meaningful.isNotEmpty()) {
+            meaningful.joinToString("-")
+        } else {
+            voiceName
+        }
+    }
+
+    /**
+     * Tên dễ hiểu và phân biệt được cho giọng hệ thống:
+     * ngôn ngữ (vùng) + mã giọng + nam/nữ nếu biết + offline/cần mạng,
+     * vd "Tiếng Việt (VN) · vif · nữ · offline",
+     * "English (GB) · gba · offline". Không còn đuôi local/language.
+     */
     fun systemVoiceLabel(
         voiceName: String,
         localeTag: String,
         networkRequired: Boolean,
     ): String {
         val parts = mutableListOf<String>()
-        parts += when {
+        val langName = when {
             localeTag.startsWith("vi") -> "Tiếng Việt"
             localeTag.startsWith("en") -> "English"
             else -> localeTag
         }
+        val region = localeTag.split('-', '_').getOrNull(1)
+            ?.takeIf { it.length == 2 }?.uppercase(Locale.ROOT)
+        parts += if (region != null && localeTag.startsWith("vi") ||
+            region != null && localeTag.startsWith("en")
+        ) {
+            "$langName ($region)"
+        } else {
+            langName
+        }
+        parts += voiceShortCode(voiceName, localeTag)
         genderLabel(voiceName).takeIf { it.isNotEmpty() }?.let { parts += it }
         parts += if (networkRequired) "cần mạng" else "offline"
-        // Giữ đuôi tên gốc để phân biệt các giọng cùng mô tả.
-        val tail = voiceName.substringAfterLast('-').takeIf {
-            it.isNotBlank() && it.length <= 12
-        }
-        if (tail != null && genderLabel(voiceName).isEmpty()) parts += tail
         return parts.joinToString(" · ")
+    }
+
+    /**
+     * Bảo đảm không hai hàng nào trùng nhãn hệt nhau: nhãn lặp được
+     * đánh số (2), (3)… theo thứ tự xuất hiện.
+     */
+    fun uniqueLabels(labels: List<String>): List<String> {
+        val seen = mutableMapOf<String, Int>()
+        return labels.map { label ->
+            val count = (seen[label] ?: 0) + 1
+            seen[label] = count
+            if (count == 1) label else "$label ($count)"
+        }
     }
 
     /** Giọng hệ thống có thuộc ngôn ngữ đích không. */
@@ -422,67 +467,353 @@ object PiperVoiceStore {
 }
 
 /**
+ * Nhật ký lỗi giọng đọc trong app (Cài đặt → Giọng đọc): ghi từng giai
+ * đoạn mở/tạo tiếng Piper TRƯỚC khi gọi native, để nếu native chết
+ * (không bắt được) thì lần mở app sau vẫn biết chết ở giai đoạn nào,
+ * giọng nào, cấu hình ra sao. Chỉ giữ phần đuôi gần nhất.
+ */
+object VoiceErrorLog {
+
+    private const val FILE_NAME = "voice-error-log.txt"
+    private const val MAX_CHARS = 12_000
+
+    @Synchronized
+    fun log(context: Context, message: String) {
+        try {
+            val file = File(context.filesDir, FILE_NAME)
+            val time = java.text.SimpleDateFormat(
+                "HH:mm:ss dd/MM", Locale.ROOT,
+            ).format(java.util.Date())
+            val old = if (file.isFile) file.readText() else ""
+            val combined = old + "[$time] $message\n"
+            file.writeText(
+                if (combined.length > MAX_CHARS) {
+                    combined.takeLast(MAX_CHARS)
+                        .substringAfter('\n', combined.takeLast(MAX_CHARS))
+                } else {
+                    combined
+                },
+            )
+        } catch (_: Exception) {
+            // Nhật ký lỗi không được phép làm hỏng việc chính.
+        }
+    }
+
+    fun read(context: Context): String {
+        val file = File(context.filesDir, FILE_NAME)
+        return if (file.isFile) {
+            file.readText().trim().ifEmpty { "Chưa có lỗi giọng đọc nào." }
+        } else {
+            "Chưa có lỗi giọng đọc nào."
+        }
+    }
+
+    @Synchronized
+    fun clear(context: Context) {
+        try {
+            File(context.filesDir, FILE_NAME).delete()
+        } catch (_: Exception) {
+        }
+    }
+}
+
+/**
  * Đọc bằng Piper ONNX qua sherpa-onnx (OfflineTts). API theo tài liệu
  * chính thức k2-fsa/sherpa-onnx v1.13.8: OfflineTtsConfig(
  * model = OfflineTtsModelConfig(vits = OfflineTtsVitsModelConfig(
  * model, tokens, dataDir), numThreads, provider)),
  * generate(text, sid, speed) trả GeneratedAudio(samples, sampleRate),
  * release() khi xong.
+ *
+ * An toàn native: sherpa-onnx gọi _Exit/abort ở native khi cấu hình
+ * sai (thiếu metadata ONNX, tokens hỏng, dataDir không có phontab…),
+ * try/catch Kotlin không cứu được. Vì vậy mọi thứ được kiểm tra hợp
+ * lệ TRƯỚC khi gọi native; giọng tự nhập đã nhập từ bản cũ được tự
+ * sửa tại chỗ (đóng metadata + sinh lại tokens) ở lần mở đầu tiên.
+ * Mọi exception/Error phía Kotlin đều bọc thành IllegalStateException
+ * kèm tên giọng, và từng giai đoạn ghi vào [VoiceErrorLog].
  */
-class PiperSynth(context: Context, voice: PiperVoice) {
+class PiperSynth(
+    private val context: Context,
+    private val voice: PiperVoice,
+) {
     private val tts: OfflineTts
 
     init {
+        try {
+            tts = openValidated()
+        } catch (e: IllegalStateException) {
+            VoiceErrorLog.log(
+                context,
+                "Giọng ${voice.label}: không mở được — ${e.message}",
+            )
+            throw e
+        } catch (e: Throwable) {
+            val wrapped = IllegalStateException(
+                "Không mở được giọng Piper ${voice.label}: " +
+                    (e.message ?: e.javaClass.simpleName),
+                e,
+            )
+            VoiceErrorLog.log(context, wrapped.message ?: "Lỗi mở giọng")
+            throw wrapped
+        }
+    }
+
+    private fun fail(reason: String): Nothing =
+        throw IllegalStateException("Giọng ${voice.label}: $reason")
+
+    private fun openValidated(): OfflineTts {
         val dir = PiperVoiceStore.voiceDir(context, voice)
         val onnx = dir.listFiles { f -> f.extension == "onnx" }
             ?.maxByOrNull { it.length() }
-            ?: throw IllegalStateException(
-                "Chưa tải giọng Piper ${voice.label}. Hãy tải trong " +
-                    "Cài đặt → Dịch & lồng tiếng → Giọng đọc.",
+            ?: fail(
+                "chưa tải file model. Hãy tải trong Cài đặt → " +
+                    "Dịch & lồng tiếng → Giọng đọc.",
             )
-        // Giọng tự nhập không kèm espeak-ng-data/lexicon: dùng chung của
-        // giọng chuẩn đã tải. Chưa có thì báo rõ cần tải giọng chuẩn trước.
-        val dataDir = PiperVoiceStore.espeakDataDir(context, voice)
-        val lexicon = PiperVoiceStore.lexiconFile(context, voice)
-        if (voice.custom && dataDir == null && lexicon == null) {
-            val standard = PiperCatalog.defaultFor(voice.langCode)
-            throw IllegalStateException(
-                "Giọng ${voice.label} cần dữ liệu phát âm dùng chung. Hãy " +
-                    "tải giọng chuẩn ${standard.label} một lần trong Cài " +
-                    "đặt → Dịch & lồng tiếng → Giọng đọc, rồi dùng giọng " +
-                    "này bình thường.",
+        if (onnx.length() <= 10_000_000) {
+            fail(
+                "file model chỉ ${onnx.length() / 1_000_000} MB, " +
+                    "có thể tải/nhập dở. Hãy xóa giọng rồi tải/nhập lại.",
             )
         }
+
+        // Giọng tự nhập: đọc lại cấu hình gốc, tự sửa tokens + metadata
+        // cho cả giọng đã nhập từ bản cũ (vd Ngochuyen) trước khi native
+        // nhìn thấy file. Giọng chuẩn của sherpa đã đóng metadata sẵn.
+        var configInfo: PiperConfigInfo? = null
+        if (voice.custom) {
+            val configFile = File(dir, "voice.onnx.json")
+            if (!configFile.isFile) {
+                fail(
+                    "thiếu file cấu hình voice.onnx.json. Hãy xóa " +
+                        "giọng rồi nhập lại cặp .onnx + .onnx.json.",
+                )
+            }
+            configInfo = try {
+                PiperConfigLogic.parse(configFile.readText())
+            } catch (e: Exception) {
+                fail(
+                    "cấu hình .onnx.json không hợp lệ: " +
+                        (e.message ?: e.javaClass.simpleName),
+                )
+            }
+            // Sinh lại tokens.txt đúng chuẩn một code point/ký hiệu.
+            val tokensFile = File(dir, "tokens.txt")
+            val freshTokens = PiperConfigLogic.tokensText(
+                configInfo.phonemeIds,
+            )
+            val currentTokens = if (tokensFile.isFile) {
+                tokensFile.readText()
+            } else {
+                ""
+            }
+            if (currentTokens != freshTokens) {
+                tokensFile.writeText(freshTokens)
+                VoiceErrorLog.log(
+                    context,
+                    "Giọng ${voice.label}: đã sinh lại tokens.txt " +
+                        "(${freshTokens.lines().count { it.isNotBlank() }} " +
+                        "ký hiệu) từ phoneme_id_map.",
+                )
+            }
+            // Đóng metadata sherpa nếu file model thô chưa có/không khớp:
+            // thiếu metadata là nguyên nhân native _Exit làm văng app.
+            val metadata = try {
+                OnnxPiperMetadata.readMetadata(onnx)
+            } catch (e: Exception) {
+                fail(
+                    "không đọc được file model ONNX: " +
+                        (e.message ?: e.javaClass.simpleName) +
+                        ". Hãy xóa giọng rồi nhập lại.",
+                )
+            }
+            if (!OnnxPiperMetadata.isStamped(metadata, configInfo)) {
+                VoiceErrorLog.log(
+                    context,
+                    "Giọng ${voice.label}: file model thiếu metadata " +
+                        "sherpa (hiện có: ${metadata.keys.joinToString()}), " +
+                        "đang đóng metadata trước khi mở.",
+                )
+                try {
+                    OnnxPiperMetadata.stampInPlace(onnx, configInfo)
+                } catch (e: Exception) {
+                    fail(
+                        "không đóng được metadata vào file model: " +
+                            (e.message ?: e.javaClass.simpleName),
+                    )
+                }
+                val after = OnnxPiperMetadata.readMetadata(onnx)
+                if (!OnnxPiperMetadata.isStamped(after, configInfo)) {
+                    fail(
+                        "đóng metadata xong kiểm tra lại vẫn thiếu, " +
+                            "không mở giọng để tránh văng app. Hãy xóa " +
+                            "giọng rồi nhập lại.",
+                    )
+                }
+            }
+        } else {
+            // Giọng chuẩn: phải có metadata sherpa, thiếu là gói tải hỏng.
+            val metadata = try {
+                OnnxPiperMetadata.readMetadata(onnx)
+            } catch (e: Exception) {
+                fail(
+                    "không đọc được file model ONNX: " +
+                        (e.message ?: e.javaClass.simpleName) +
+                        ". Hãy xóa giọng rồi tải lại.",
+                )
+            }
+            val sampleRate = metadata["sample_rate"]?.toIntOrNull()
+            if (metadata["comment"] != "piper" ||
+                sampleRate == null || sampleRate !in 8000..48000 ||
+                metadata["n_speakers"]?.toIntOrNull() == null
+            ) {
+                fail(
+                    "gói giọng thiếu metadata sherpa " +
+                        "(comment/sample_rate/n_speakers), mở sẽ làm " +
+                        "văng app nên đã chặn. Hãy xóa giọng rồi tải lại.",
+                )
+            }
+        }
+
+        // Tokens: tồn tại, mỗi dòng "ký hiệu id" một code point, không
+        // trùng ký hiệu, đủ _ ^ $ — native tra bảng này bằng .at().
+        val tokensFile = File(dir, "tokens.txt")
+        if (!tokensFile.isFile || tokensFile.length() == 0L) {
+            fail("thiếu tokens.txt. Hãy xóa giọng rồi tải/nhập lại.")
+        }
+        val tokenSymbols = mutableSetOf<String>()
+        for (line in tokensFile.readLines()) {
+            if (line.isBlank()) continue
+            val splitAt = line.lastIndexOf(' ')
+            val symbol = if (splitAt > 0) line.substring(0, splitAt) else ""
+            val id = if (splitAt > 0) {
+                line.substring(splitAt + 1).trim().toIntOrNull()
+            } else {
+                null
+            }
+            if (symbol.codePointCount(0, symbol.length) != 1 ||
+                id == null || id < 0
+            ) {
+                fail(
+                    "tokens.txt có dòng không hợp lệ: “$line”. " +
+                        "Hãy xóa giọng rồi tải/nhập lại.",
+                )
+            }
+            if (!tokenSymbols.add(symbol)) {
+                fail(
+                    "tokens.txt trùng ký hiệu “$symbol”. " +
+                        "Hãy xóa giọng rồi tải/nhập lại.",
+                )
+            }
+        }
+        val missingSymbols = listOf("_", "^", "$")
+            .filter { it !in tokenSymbols }
+        if (tokenSymbols.size < 10 || missingSymbols.isNotEmpty()) {
+            fail(
+                "tokens.txt thiếu ký hiệu bắt buộc " +
+                    missingSymbols.joinToString(", ") +
+                    " (chỉ có ${tokenSymbols.size} ký hiệu). " +
+                    "Hãy xóa giọng rồi tải/nhập lại.",
+            )
+        }
+
+        // Dữ liệu phát âm: espeak-ng-data phải đủ file lõi, nếu không
+        // coi như không có; lexicon phải tồn tại và không rỗng. Chỉ
+        // truyền một trong hai: sherpa v1 có dataDir thì bỏ qua lexicon,
+        // và dataDir trỏ vào thư mục không tồn tại làm native thoát.
+        val rawDataDir = PiperVoiceStore.espeakDataDir(context, voice)
+        val dataDir = rawDataDir?.takeIf { data ->
+            listOf("phontab", "phonindex", "phondata", "intonations")
+                .all { File(data, it).isFile }
+        }
+        val lexicon = PiperVoiceStore.lexiconFile(context, voice)
+            ?.takeIf { it.length() > 0 }
+        if (dataDir == null && lexicon == null) {
+            val standard = PiperCatalog.defaultFor(voice.langCode)
+            fail(
+                "chưa có dữ liệu phát âm dùng chung. Hãy tải giọng " +
+                    "chuẩn ${standard.label} một lần trong Cài đặt → " +
+                    "Dịch & lồng tiếng → Giọng đọc, rồi dùng giọng này " +
+                    "bình thường.",
+            )
+        }
+
+        VoiceErrorLog.log(
+            context,
+            "Giọng ${voice.label}: bắt đầu mở native — model " +
+                "${onnx.name} ${onnx.length() / 1_000_000} MB, " +
+                "${tokenSymbols.size} token, " +
+                if (dataDir != null) {
+                    "espeak-ng-data=${dataDir.parentFile?.name}"
+                } else {
+                    "lexicon=${lexicon?.parentFile?.name}/${lexicon?.name}"
+                } +
+                (configInfo?.let {
+                    ", sample_rate=${it.sampleRate}, " +
+                        "espeak=${it.espeakVoice}, " +
+                        "n_speakers=${it.numSpeakers}"
+                } ?: "") + ".",
+        )
         val config = OfflineTtsConfig(
             model = OfflineTtsModelConfig(
                 vits = OfflineTtsVitsModelConfig(
                     model = onnx.absolutePath,
-                    tokens = File(dir, "tokens.txt").absolutePath,
-                    dataDir = (dataDir ?: File(dir, "espeak-ng-data"))
-                        .absolutePath,
-                    lexicon = lexicon?.absolutePath ?: "",
+                    tokens = tokensFile.absolutePath,
+                    dataDir = dataDir?.absolutePath ?: "",
+                    lexicon = if (dataDir == null) {
+                        lexicon?.absolutePath ?: ""
+                    } else {
+                        ""
+                    },
                 ),
                 numThreads = 2,
                 provider = "cpu",
             ),
         )
-        tts = OfflineTts(config = config)
+        val opened = OfflineTts(config = config)
+        VoiceErrorLog.log(context, "Giọng ${voice.label}: mở native OK.")
+        return opened
     }
 
     /** Đọc một đoạn, trả PCM float mono + tần số lấy mẫu của giọng. */
     fun synthesize(text: String, speed: Float): Pair<FloatArray, Int> {
-        val audio = tts.generate(
-            text = text,
-            sid = 0,
-            speed = speed.coerceIn(0.5f, 2.0f),
-        )
+        if (text.isBlank()) {
+            fail("đoạn văn bản trống, không tạo tiếng được.")
+        }
+        val audio = try {
+            tts.generate(
+                text = text,
+                sid = 0,
+                speed = speed.coerceIn(0.5f, 2.0f),
+            )
+        } catch (e: Throwable) {
+            val wrapped = IllegalStateException(
+                "Giọng ${voice.label}: lỗi khi tạo tiếng — " +
+                    (e.message ?: e.javaClass.simpleName),
+                e,
+            )
+            VoiceErrorLog.log(context, wrapped.message ?: "Lỗi tạo tiếng")
+            throw wrapped
+        }
+        if (audio.samples.isEmpty()) {
+            fail(
+                "không tạo được tiếng cho đoạn này (native trả về " +
+                    "âm thanh rỗng).",
+            )
+        }
+        if (audio.sampleRate !in 8000..48000) {
+            fail(
+                "tần số lấy mẫu native trả về không hợp lệ: " +
+                    "${audio.sampleRate} Hz.",
+            )
+        }
         return audio.samples to audio.sampleRate
     }
 
     fun shutdown() {
         try {
             tts.release()
-        } catch (_: Exception) {
+        } catch (_: Throwable) {
         }
     }
 }
@@ -513,7 +844,7 @@ object SystemVoices {
             ) {
                 return emptyList()
             }
-            return tts.voices.orEmpty()
+            val infos = tts.voices.orEmpty()
                 .filter { VoiceLogic.matchesLang(it.locale.toLanguageTag(), langCode) }
                 .sortedWith(
                     compareBy<AndroidVoice> { it.isNetworkConnectionRequired }
@@ -530,6 +861,11 @@ object SystemVoices {
                         networkRequired = it.isNetworkConnectionRequired,
                     )
                 }
+            // Không để hai giọng trùng nhãn hệt nhau trong danh sách chọn.
+            val labels = VoiceLogic.uniqueLabels(infos.map { it.label })
+            return infos.mapIndexed { index, info ->
+                info.copy(label = labels[index])
+            }
         } catch (_: Exception) {
             return emptyList()
         } finally {
@@ -545,7 +881,18 @@ object SystemVoices {
 object VoicePreview {
     private val playing = AtomicBoolean(false)
 
-    fun playPcm(samples: FloatArray, sampleRate: Int) {
+    fun playPcm(
+        samples: FloatArray,
+        sampleRate: Int,
+        onError: (String) -> Unit = {},
+    ) {
+        if (samples.isEmpty() || sampleRate !in 8000..48000) {
+            onError(
+                "Âm thanh nghe thử không hợp lệ " +
+                    "(${samples.size} mẫu, $sampleRate Hz).",
+            )
+            return
+        }
         if (!playing.compareAndSet(false, true)) return
         Thread {
             var track: AudioTrack? = null
@@ -573,12 +920,18 @@ object VoicePreview {
                 track.write(pcm16, 0, pcm16.size)
                 track.play()
                 Thread.sleep((samples.size * 1000L / sampleRate) + 300)
-            } catch (_: Exception) {
+            } catch (e: Throwable) {
+                // Lỗi AudioTrack trong thread riêng cũng không được
+                // làm văng app.
+                onError(
+                    "Không phát được tiếng nghe thử: " +
+                        (e.message ?: e.javaClass.simpleName),
+                )
             } finally {
                 try {
                     track?.stop()
                     track?.release()
-                } catch (_: Exception) {
+                } catch (_: Throwable) {
                 }
                 playing.set(false)
             }

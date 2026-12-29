@@ -2,6 +2,11 @@ package com.basoncao.ngherachu
 
 import android.content.Context
 import java.io.BufferedInputStream
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.io.IOException
+import java.io.InputStream
+import java.io.OutputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.net.HttpURLConnection
@@ -25,6 +30,8 @@ data class PiperConfigInfo(
     val espeakVoice: String,
     val langCode: String, // "vi" | "en"
     val phonemeIds: Map<String, Int>,
+    val numSpeakers: Int = 1,
+    val languageName: String = "Vietnamese",
 )
 
 /** Logic thuần kiểm tra cấu hình Piper + đặt tên giọng, có unit test. */
@@ -73,7 +80,27 @@ object PiperConfigLogic {
                     "được với sherpa-onnx.",
             )
         }
-        return PiperConfigInfo(sampleRate, espeakVoice, langCode, phonemeIds)
+        // Ba ký hiệu bắt buộc của Piper: thiếu là sherpa-onnx tra bảng
+        // token lỗi ở native, chặn ngay từ lúc nhập.
+        val missing = listOf("_", "^", "$").filter { it !in phonemeIds }
+        if (missing.isNotEmpty()) {
+            throw ConfigException(
+                "File .onnx.json thiếu ký hiệu bắt buộc " +
+                    missing.joinToString(", ") +
+                    " trong phoneme_id_map, không dùng được với sherpa-onnx.",
+            )
+        }
+        val numSpeakers = Regex(""""num_speakers"\s*:\s*(\d+)""")
+            .find(jsonText)?.groupValues?.get(1)?.toIntOrNull()
+            ?.takeIf { it in 1..1000 } ?: 1
+        val languageName = Regex(""""name_english"\s*:\s*"([^"]+)"""")
+            .find(jsonText)?.groupValues?.get(1)?.trim()
+            ?.takeIf { it.isNotEmpty() }
+            ?: if (langCode == "vi") "Vietnamese" else "English"
+        return PiperConfigInfo(
+            sampleRate, espeakVoice, langCode, phonemeIds,
+            numSpeakers, languageName,
+        )
     }
 
     /** Trích phoneme_id_map: {"_":[0],"^":[1],...} kể cả khóa \uXXXX. */
@@ -149,12 +176,17 @@ object PiperConfigLogic {
 
     /**
      * Sinh tokens.txt cho sherpa-onnx từ phoneme_id_map: mỗi dòng
-     * "phoneme id", xếp theo id tăng dần. Bỏ phoneme chứa khoảng trắng/
-     * xuống dòng vì định dạng tokens không chứa được.
+     * "phoneme id", xếp theo id tăng dần. Chỉ giữ phoneme đúng một
+     * code point: bảng token của sherpa-onnx khóa theo từng ký tự,
+     * phoneme nhiều ký tự (vd nguyên âm đôi trong config piper1-gpl)
+     * và khoảng trắng phải bỏ, nếu không native đọc tokens lỗi.
      */
     fun tokensText(phonemeIds: Map<String, Int>): String =
         phonemeIds.entries
-            .filter { (phoneme, _) -> phoneme.none { it.isWhitespace() } }
+            .filter { (phoneme, _) ->
+                phoneme.codePointCount(0, phoneme.length) == 1 &&
+                    phoneme.none { it.isWhitespace() }
+            }
             .sortedBy { it.value }
             .joinToString("\n") { (phoneme, id) -> "$phoneme $id" } + "\n"
 
@@ -412,6 +444,15 @@ object CustomVoiceStore {
                     input.copyTo(output, 64 * 1024)
                 }
             }
+            // Đóng metadata sherpa vào file model: giọng Piper thô
+            // chưa có metadata, sherpa-onnx mở là _Exit ở native.
+            val tmpModel = File(tmpDir, MODEL_FILE)
+            if (!OnnxPiperMetadata.isStamped(
+                    OnnxPiperMetadata.readMetadata(tmpModel), info,
+                )
+            ) {
+                OnnxPiperMetadata.stampInPlace(tmpModel, info)
+            }
             File(tmpDir, CONFIG_FILE).writeText(configJsonText)
             File(tmpDir, "tokens.txt")
                 .writeText(PiperConfigLogic.tokensText(info.phonemeIds))
@@ -620,6 +661,272 @@ object DriveVoiceDownloader {
             return fileName
         } finally {
             connection.disconnect()
+        }
+    }
+}
+
+/**
+ * Metadata ONNX mà sherpa-onnx bắt buộc phải có trong file model Piper:
+ * sherpa đọc `comment=piper`, `sample_rate`, `n_speakers`… từ
+ * metadata_props của ONNX; thiếu khóa nào nó gọi _Exit(-1) ở native,
+ * app văng hẳn không bắt được bằng try/catch. Giọng chuẩn tải từ
+ * sherpa-onnx đã được đóng metadata sẵn, còn giọng Piper thô do người
+ * dùng tự nhập (file .onnx + .onnx.json) thì chưa — đó là nguyên nhân
+ * nghe thử giọng tự nhập làm văng app trong khi Vais1000 bình thường.
+ *
+ * Object này đọc/đóng metadata bằng cách duyệt protobuf cấp trên cùng
+ * của file ONNX theo luồng (không nạp cả file 60 MB vào RAM): giữ
+ * nguyên mọi trường trừ metadata_props (trường 14), rồi ghi lại bộ
+ * metadata chuẩn như script add_meta_data.py của sherpa-onnx.
+ */
+object OnnxPiperMetadata {
+
+    private const val FIELD_METADATA_PROPS = 14
+
+    /** Metadata cần đóng cho một giọng Piper tự nhập. */
+    fun requiredMetadata(info: PiperConfigInfo): Map<String, String> =
+        linkedMapOf(
+            "model_type" to "vits",
+            "comment" to "piper",
+            "language" to info.languageName,
+            "voice" to info.espeakVoice,
+            "version" to "1",
+            "has_espeak" to "1",
+            "has_g2pw" to "0",
+            "n_speakers" to info.numSpeakers.toString(),
+            // sherpa-onnx sửa sample_rate 22500 (lỗi ghi trong một số
+            // config Piper) thành 22050 khi đóng metadata.
+            "sample_rate" to
+                (if (info.sampleRate == 22500) 22050 else info.sampleRate)
+                    .toString(),
+        )
+
+    /** Metadata hiện có đủ và khớp cấu hình chưa. */
+    fun isStamped(
+        metadata: Map<String, String>,
+        info: PiperConfigInfo,
+    ): Boolean {
+        val required = requiredMetadata(info)
+        return required.all { (key, value) -> metadata[key] == value }
+    }
+
+    /** Đọc metadata_props của file ONNX; rỗng nếu file chưa đóng. */
+    fun readMetadata(file: File): Map<String, String> =
+        file.inputStream().buffered().use { readMetadata(it) }
+
+    fun readMetadata(input: InputStream): Map<String, String> {
+        val result = LinkedHashMap<String, String>()
+        while (true) {
+            val tag = readVarint(input) ?: break
+            val field = (tag ushr 3).toInt()
+            when ((tag and 0x7).toInt()) {
+                0 -> readVarint(input)
+                    ?: throw IOException("File ONNX hỏng (varint cụt).")
+                1 -> skipFully(input, 8)
+                5 -> skipFully(input, 4)
+                2 -> {
+                    val length = readVarint(input)
+                        ?: throw IOException("File ONNX hỏng (độ dài cụt).")
+                    if (field == FIELD_METADATA_PROPS) {
+                        val payload = readFully(input, length)
+                        parseStringEntry(payload)?.let { (key, value) ->
+                            result[key] = value
+                        }
+                    } else {
+                        skipFully(input, length)
+                    }
+                }
+                else -> throw IOException(
+                    "File ONNX hỏng (wire type lạ ở trường $field).",
+                )
+            }
+        }
+        return result
+    }
+
+    /**
+     * Đóng metadata vào [file] tại chỗ (ghi file tạm cùng thư mục rồi
+     * đổi tên), giữ nguyên mọi trường protobuf khác byte-for-byte.
+     */
+    fun stampInPlace(file: File, info: PiperConfigInfo) {
+        val tmp = File(file.parentFile, file.name + ".stamp-tmp")
+        try {
+            file.inputStream().buffered().use { input ->
+                tmp.outputStream().buffered().use { output ->
+                    stamp(input, output, requiredMetadata(info))
+                }
+            }
+            if (tmp.length() < file.length() / 2) {
+                throw IOException("Đóng metadata giọng lỗi (file ra quá nhỏ).")
+            }
+            if (!tmp.renameTo(file)) {
+                tmp.copyTo(file, overwrite = true)
+                tmp.delete()
+            }
+        } catch (e: Exception) {
+            tmp.delete()
+            throw e
+        }
+    }
+
+    /** Chép ONNX từ [input] sang [output], thay metadata_props. */
+    fun stamp(
+        input: InputStream,
+        output: OutputStream,
+        metadata: Map<String, String>,
+    ) {
+        while (true) {
+            val tagBytes = readVarintBytes(input) ?: break
+            val tag = decodeVarint(tagBytes)
+            val field = (tag ushr 3).toInt()
+            val keep = field != FIELD_METADATA_PROPS
+            if (keep) output.write(tagBytes)
+            when ((tag and 0x7).toInt()) {
+                0 -> {
+                    val value = readVarintBytes(input)
+                        ?: throw IOException("File ONNX hỏng (varint cụt).")
+                    if (keep) output.write(value)
+                }
+                1 -> copyOrSkip(input, output, 8, keep)
+                5 -> copyOrSkip(input, output, 4, keep)
+                2 -> {
+                    val lengthBytes = readVarintBytes(input)
+                        ?: throw IOException("File ONNX hỏng (độ dài cụt).")
+                    if (keep) output.write(lengthBytes)
+                    copyOrSkip(input, output, decodeVarint(lengthBytes), keep)
+                }
+                else -> throw IOException(
+                    "File ONNX hỏng (wire type lạ ở trường $field).",
+                )
+            }
+        }
+        for ((key, value) in metadata) {
+            val entry = ByteArrayOutputStream().apply {
+                writeLengthDelimited(1, key.toByteArray(Charsets.UTF_8))
+                writeLengthDelimited(2, value.toByteArray(Charsets.UTF_8))
+            }.toByteArray()
+            output.write(encodeVarint(
+                (FIELD_METADATA_PROPS shl 3 or 2).toLong(),
+            ))
+            output.write(encodeVarint(entry.size.toLong()))
+            output.write(entry)
+        }
+        output.flush()
+    }
+
+    private fun parseStringEntry(payload: ByteArray): Pair<String, String>? {
+        var key: String? = null
+        var value: String? = null
+        val input = ByteArrayInputStream(payload)
+        while (true) {
+            val tag = readVarint(input) ?: break
+            val field = (tag ushr 3).toInt()
+            when ((tag and 0x7).toInt()) {
+                0 -> readVarint(input)
+                1 -> skipFully(input, 8)
+                5 -> skipFully(input, 4)
+                2 -> {
+                    val length = readVarint(input) ?: break
+                    val bytes = readFully(input, length)
+                    when (field) {
+                        1 -> key = String(bytes, Charsets.UTF_8)
+                        2 -> value = String(bytes, Charsets.UTF_8)
+                    }
+                }
+                else -> return null
+            }
+        }
+        val k = key ?: return null
+        return k to (value ?: "")
+    }
+
+    private fun ByteArrayOutputStream.writeLengthDelimited(
+        field: Int,
+        payload: ByteArray,
+    ) {
+        write(encodeVarint((field shl 3 or 2).toLong()))
+        write(encodeVarint(payload.size.toLong()))
+        write(payload)
+    }
+
+    private fun encodeVarint(value: Long): ByteArray {
+        var remaining = value
+        val bytes = mutableListOf<Byte>()
+        while (true) {
+            val bits = (remaining and 0x7F).toInt()
+            remaining = remaining ushr 7
+            if (remaining == 0L) {
+                bytes += bits.toByte()
+                break
+            }
+            bytes += (bits or 0x80).toByte()
+        }
+        return bytes.toByteArray()
+    }
+
+    private fun decodeVarint(bytes: ByteArray): Long {
+        var result = 0L
+        var shift = 0
+        for (byte in bytes) {
+            result = result or ((byte.toLong() and 0x7F) shl shift)
+            shift += 7
+        }
+        return result
+    }
+
+    /** Đọc một varint, trả null nếu đã hết luồng ngay từ byte đầu. */
+    private fun readVarint(input: InputStream): Long? =
+        readVarintBytes(input)?.let { decodeVarint(it) }
+
+    private fun readVarintBytes(input: InputStream): ByteArray? {
+        val bytes = mutableListOf<Byte>()
+        while (true) {
+            val byte = input.read()
+            if (byte < 0) {
+                if (bytes.isEmpty()) return null
+                throw IOException("File ONNX hỏng (varint cụt).")
+            }
+            bytes += byte.toByte()
+            if (byte and 0x80 == 0) break
+            if (bytes.size > 10) {
+                throw IOException("File ONNX hỏng (varint quá dài).")
+            }
+        }
+        return bytes.toByteArray()
+    }
+
+    private fun readFully(input: InputStream, length: Long): ByteArray {
+        if (length < 0 || length > 1_000_000) {
+            throw IOException("File ONNX hỏng (trường metadata quá lớn).")
+        }
+        val bytes = ByteArray(length.toInt())
+        var done = 0
+        while (done < bytes.size) {
+            val read = input.read(bytes, done, bytes.size - done)
+            if (read < 0) throw IOException("File ONNX hỏng (cụt file).")
+            done += read
+        }
+        return bytes
+    }
+
+    private fun skipFully(input: InputStream, length: Long) =
+        copyOrSkip(input, null, length, keep = false)
+
+    private fun copyOrSkip(
+        input: InputStream,
+        output: OutputStream?,
+        length: Long,
+        keep: Boolean,
+    ) {
+        if (length < 0) throw IOException("File ONNX hỏng (độ dài âm).")
+        var remaining = length
+        val buffer = ByteArray(64 * 1024)
+        while (remaining > 0) {
+            val toRead = minOf(buffer.size.toLong(), remaining).toInt()
+            val read = input.read(buffer, 0, toRead)
+            if (read < 0) throw IOException("File ONNX hỏng (cụt file).")
+            if (keep && output != null) output.write(buffer, 0, read)
+            remaining -= read
         }
     }
 }

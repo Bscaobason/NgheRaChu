@@ -587,7 +587,7 @@ object DubEngine {
         val piper = if (voiceSource == VoiceSource.PIPER) {
             try {
                 PiperSynth(context, piperVoice)
-            } catch (e: Exception) {
+            } catch (e: Throwable) {
                 throw DubException(
                     "Không mở được giọng Piper ${piperVoice.label}: " +
                         (e.message ?: e.javaClass.simpleName),
@@ -605,7 +605,15 @@ object DubEngine {
                 val slotSec = (segment.endSec - segment.startSec).coerceAtLeast(0.4)
                 val rate = TranslateLogic.ttsSpeechRate(text, targetLang, slotSec)
                 val pcm = if (piper != null) {
-                    val (samples, sampleRate) = piper.synthesize(text, rate)
+                    val (samples, sampleRate) = try {
+                        piper.synthesize(text, rate)
+                    } catch (e: Throwable) {
+                        throw DubException(
+                            "Giọng Piper ${piperVoice.label} lỗi khi " +
+                                "tạo tiếng lồng: " +
+                                (e.message ?: e.javaClass.simpleName),
+                        )
+                    }
                     if (samples.isEmpty()) {
                         throw DubException(
                             "Giọng Piper không tạo được tiếng cho một đoạn.",

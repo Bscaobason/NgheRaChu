@@ -143,6 +143,50 @@ object TranslateLogic {
     }
 }
 
+/**
+ * Logic thuần chọn model Gemini (có unit test). Model chính
+ * gemini-3.5-flash-lite; tài khoản chưa được cấp model này sẽ nhận
+ * lỗi 404 truy cập model, khi đó tự chuyển gemini-3.1-flash-lite.
+ * (gemini-2.5-flash-lite đã bị Google ngừng cấp cho người dùng mới,
+ * lỗi 404 máy thật 29/12/2026.)
+ */
+object GeminiModelLogic {
+
+    const val PRIMARY_MODEL = "gemini-3.5-flash-lite"
+    const val FALLBACK_MODEL = "gemini-3.1-flash-lite"
+
+    /** Thứ tự thử model: chính trước, dự phòng sau. */
+    val MODELS: List<String> = listOf(PRIMARY_MODEL, FALLBACK_MODEL)
+
+    fun displayName(model: String): String = when (model) {
+        PRIMARY_MODEL -> "Gemini 3.5 Flash-Lite"
+        FALLBACK_MODEL -> "Gemini 3.1 Flash-Lite"
+        else -> model
+    }
+
+    fun endpoint(model: String): String =
+        "https://generativelanguage.googleapis.com/v1beta/models/" +
+            "$model:generateContent"
+
+    /**
+     * Lỗi 404 do tài khoản chưa được cấp model / model không còn khả dụng
+     * (khác lỗi 404 đường dẫn). Chỉ loại này mới chuyển model dự phòng.
+     */
+    fun isModelAccessError(code: Int, detail: String): Boolean {
+        if (code != 404) return false
+        val d = detail.lowercase()
+        return "model" in d && (
+            "no longer available" in d || "not available" in d ||
+                "not found" in d || "not supported" in d ||
+                "does not exist" in d || "permission" in d
+            )
+    }
+
+    /** Model tiếp theo chưa thử, null nếu đã thử hết. */
+    fun nextModel(tried: Collection<String>): String? =
+        MODELS.firstOrNull { it !in tried }
+}
+
 /** Logic thuần cho trạng thái/lỗi model dịch offline ML Kit (có unit test). */
 object TranslateModelLogic {
 
@@ -197,4 +241,89 @@ object TranslateModelLogic {
         val s = elapsedSec.coerceAtLeast(0)
         return "%d:%02d".format(s / 60, s % 60)
     }
+}
+
+/**
+ * Logic thuần xoay nhiều API key Gemini (có unit test): phân loại lỗi
+ * để quyết định chuyển key, thứ tự thử key, che key khi hiển thị.
+ * Key đầy đủ không bao giờ được hiện/log; chỉ hiện vài ký tự cuối.
+ */
+object GeminiKeyLogic {
+
+    /** Trạng thái từng key lưu trong máy. */
+    const val STATUS_UNUSED = "unused"
+    const val STATUS_OK = "ok"
+    const val STATUS_QUOTA = "quota"
+    const val STATUS_INVALID = "invalid"
+
+    /** Cách xử lý khi một key gặp lỗi HTTP. */
+    enum class FailureAction {
+        /** Lỗi truy cập model (404): chuyển model dự phòng, giữ nguyên key. */
+        SWITCH_MODEL,
+
+        /** Key hết hạn mức (429): đánh dấu, chuyển key tiếp theo. */
+        ROTATE_QUOTA,
+
+        /** Key không hợp lệ/bị từ chối (400/401/403): chuyển key tiếp theo. */
+        ROTATE_INVALID,
+
+        /** Lỗi máy chủ/khác: không xoay key vô ích, báo lỗi ngay. */
+        STOP,
+    }
+
+    fun classifyFailure(code: Int, detail: String): FailureAction = when {
+        GeminiModelLogic.isModelAccessError(code, detail) ->
+            FailureAction.SWITCH_MODEL
+        code == 429 -> FailureAction.ROTATE_QUOTA
+        code == 400 || code == 401 || code == 403 ->
+            FailureAction.ROTATE_INVALID
+        else -> FailureAction.STOP
+    }
+
+    /** Trạng thái ghi cho key sau lỗi xoay key. */
+    fun statusFor(action: FailureAction): String = when (action) {
+        FailureAction.ROTATE_QUOTA -> STATUS_QUOTA
+        FailureAction.ROTATE_INVALID -> STATUS_INVALID
+        else -> STATUS_UNUSED
+    }
+
+    fun statusLabel(status: String): String = when (status) {
+        STATUS_OK -> "dùng được"
+        STATUS_QUOTA -> "hết hạn mức"
+        STATUS_INVALID -> "không hợp lệ"
+        else -> "chưa dùng"
+    }
+
+    /**
+     * Thứ tự chỉ số key để thử: bắt đầu từ key dùng được gần nhất
+     * ([lastGoodIndex]), rồi vòng qua các key còn lại đúng một lượt.
+     */
+    fun attemptOrder(keyCount: Int, lastGoodIndex: Int): List<Int> {
+        if (keyCount <= 0) return emptyList()
+        val start = lastGoodIndex.coerceIn(0, keyCount - 1)
+        return (0 until keyCount).map { (start + it) % keyCount }
+    }
+
+    /**
+     * Thứ tự thử key cho một lô theo quy tắc thử một lần: như
+     * [attemptOrder] nhưng loại hẳn các key đã lỗi ([failedKeys]) trong
+     * lượt dịch này — key lỗi không được thử lại ở lô sau. Rỗng nghĩa là
+     * hết key chưa thử, phải báo lỗi chứ không quay vòng lại từ đầu.
+     */
+    fun remainingOrder(
+        keyCount: Int,
+        lastGoodIndex: Int,
+        failedKeys: Set<Int>,
+    ): List<Int> = attemptOrder(keyCount, lastGoodIndex)
+        .filter { it !in failedKeys }
+
+    /** Che key: chỉ hiện 4 ký tự cuối, ví dụ "••••wxyz". */
+    fun masked(key: String): String {
+        val trimmed = key.trim()
+        return if (trimmed.length <= 4) "••••" else "••••" + trimmed.takeLast(4)
+    }
+
+    /** Key đã có trong danh sách chưa (so khớp nguyên văn sau khi trim). */
+    fun isDuplicate(existing: List<String>, candidate: String): Boolean =
+        existing.any { it.trim() == candidate.trim() }
 }

@@ -107,6 +107,28 @@ object PlayerLogic {
         return -1
     }
 
+    /**
+     * Âm lượng tiếng gốc thực tế. Chế độ Tiếng lồng chỉ tắt tiếng gốc
+     * khi tiếng lồng đã sẵn sàng/đang phát; lúc còn chuẩn bị hoặc lỗi
+     * thì giữ tiếng gốc để không bao giờ im lặng hoàn toàn.
+     */
+    fun effectiveOriginalVolume(
+        mode: WatchAudioMode,
+        dubReady: Boolean,
+    ): Float = when (mode) {
+        WatchAudioMode.ORIGINAL -> 1f
+        WatchAudioMode.BOTH -> 0.15f
+        WatchAudioMode.DUBBED -> if (dubReady) 0f else 1f
+    }
+
+    /**
+     * Vị trí bắt đầu trong file tiếng lồng khi đoạn đã trôi qua một
+     * phần (tổng hợp xong muộn): nhảy tới đúng chỗ tương ứng thay vì
+     * đọc lại từ đầu và lệch mốc.
+     */
+    fun dubStartOffsetMs(segment: Segment, positionSec: Double): Int =
+        ((positionSec - segment.startSec) * 1000).toInt().coerceAtLeast(0)
+
     /** Thứ tự chuẩn bị tiếng lồng: từ đoạn gần vị trí hiện tại trở đi. */
     fun prepareOrder(
         segments: List<Segment>,

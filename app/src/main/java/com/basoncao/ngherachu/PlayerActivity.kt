@@ -7,6 +7,7 @@ import android.content.pm.ActivityInfo
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.media.AudioAttributes as AndroidAudioAttributes
 import android.media.MediaPlayer
 import android.net.Uri
 import android.os.Bundle
@@ -23,6 +24,8 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
+import androidx.media3.common.AudioAttributes
+import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
@@ -72,6 +75,10 @@ class PlayerActivity : Activity() {
     private var dubPlayingIndex = -1
     private val prepareExecutor = Executors.newSingleThreadExecutor()
     private val preparing = AtomicBoolean(false)
+    @Volatile
+    private var dubReady = false
+    @Volatile
+    private var dubFailed = false
     @Volatile
     private var destroyed = false
 
@@ -220,6 +227,7 @@ class PlayerActivity : Activity() {
                 return@controlButton
             }
             audioMode = audioMode.next()
+            dubFailed = false
             stopDub()
             startedDub.clear()
             applyAudioMode()
@@ -297,7 +305,15 @@ class PlayerActivity : Activity() {
     }
 
     private fun startPlayer(streams: PlaybackStreams) {
-        val exo = player ?: ExoPlayer.Builder(this).build().also { created ->
+        val exo = player ?: ExoPlayer.Builder(this)
+            .setAudioAttributes(
+                AudioAttributes.Builder()
+                    .setUsage(C.USAGE_MEDIA)
+                    .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
+                    .build(),
+                true,
+            )
+            .build().also { created ->
             player = created
             playerView.player = created
             created.addListener(object : Player.Listener {
@@ -319,6 +335,27 @@ class PlayerActivity : Activity() {
 
                 override fun onIsPlayingChanged(isPlaying: Boolean) {
                     if (!isPlaying) stopDub() else startedDub.clear()
+                }
+
+                override fun onTracksChanged(
+                    tracks: androidx.media3.common.Tracks,
+                ) {
+                    val audioTracks = tracks.groups.count {
+                        it.type == C.TRACK_TYPE_AUDIO
+                    }
+                    VoiceErrorLog.log(
+                        this@PlayerActivity,
+                        "Xem trực tiếp: trình phát có $audioTracks " +
+                            "track tiếng, chế độ ${audioMode.label}, " +
+                            "âm lượng gốc ${created.volume}.",
+                    )
+                    if (audioTracks == 0 &&
+                        audioMode == WatchAudioMode.ORIGINAL
+                    ) {
+                        statusText.text =
+                            "Luồng phát không có tiếng gốc. Hãy đóng " +
+                                "rồi mở lại, hoặc tạo video MP4 để xem."
+                    }
                 }
             })
         }
@@ -342,6 +379,15 @@ class PlayerActivity : Activity() {
         } else {
             videoSource
         }
+        VoiceErrorLog.log(
+            this,
+            "Xem trực tiếp: luồng hình ${streams.videoHeight}p, " +
+                if (streams.audioUrl != null) {
+                    "có luồng tiếng riêng."
+                } else {
+                    "tiếng nằm trong luồng hình."
+                },
+        )
         exo.setMediaSource(mediaSource)
         exo.playbackParameters = PlaybackParameters(speed)
         if (resumePositionMs > 0) exo.seekTo(resumePositionMs)
@@ -372,7 +418,40 @@ class PlayerActivity : Activity() {
     }
 
     private fun applyAudioMode() {
-        player?.volume = audioMode.originalVolume
+        // Tiếng lồng chưa sẵn sàng/đang lỗi thì giữ tiếng gốc, không
+        // bao giờ để trình phát im lặng hoàn toàn.
+        // Chỉ tắt tiếng gốc khi đoạn hiện tại đã có tiếng lồng sẵn
+        // hoặc đang phát; đoạn chưa kịp tổng hợp thì nghe tiếng gốc.
+        val index = PlayerLogic.cueIndexAt(transcript.segments, positionSec())
+        val currentReady = dubPlayingIndex >= 0 ||
+            (index >= 0 && dubFile(index).let { it.isFile && it.length() > 0 })
+        player?.volume = PlayerLogic.effectiveOriginalVolume(
+            audioMode,
+            currentReady && !dubFailed,
+        )
+    }
+
+    /** Tiếng lồng lỗi: báo rõ và tự bật tiếng gốc. */
+    private fun onDubError(message: String) {
+        dubFailed = true
+        dubReady = false
+        VoiceErrorLog.log(this, "Xem trực tiếp, tiếng lồng lỗi: $message")
+        runOnUiThread {
+            if (destroyed) return@runOnUiThread
+            stopDub()
+            if (audioMode.playsDub) {
+                audioMode = WatchAudioMode.ORIGINAL
+                refreshButtons()
+            }
+            applyAudioMode()
+            statusText.text =
+                "Tiếng lồng lỗi ($message). Đã tự bật tiếng gốc."
+            Toast.makeText(
+                this,
+                "Tiếng lồng lỗi, đã tự bật tiếng gốc.",
+                Toast.LENGTH_LONG,
+            ).show()
+        }
     }
 
     private val tick = object : Runnable {
@@ -380,6 +459,7 @@ class PlayerActivity : Activity() {
             if (destroyed) return
             updateCue()
             maybeStartDub()
+            applyAudioMode()
             handler.postDelayed(this, 200)
         }
     }
@@ -425,51 +505,88 @@ class PlayerActivity : Activity() {
 
     /** Tổng hợp trước các đoạn từ vị trí hiện tại, không chặn hình. */
     private fun prepareDubAhead() {
-        if (!transcript.hasTranslation) return
+        if (!transcript.hasTranslation || dubFailed) return
         if (!preparing.compareAndSet(false, true)) return
         val order = PlayerLogic.prepareOrder(
             transcript.segments, positionSec(),
         )
+        val lang = transcript.translatedLangCode ?: transcript.targetLangCode
+        VoiceErrorLog.log(
+            this,
+            "Xem trực tiếp: bắt đầu chuẩn bị tiếng lồng " +
+                "(${order.size} đoạn, giọng " +
+                "${AppSettings.voiceSource(this, lang).code}).",
+        )
+        runOnUiThread {
+            if (!destroyed && audioMode.playsDub && !dubReady) {
+                statusText.text =
+                    "Đang chuẩn bị tiếng lồng… (đang nghe tiếng gốc)"
+                applyAudioMode()
+            }
+        }
         prepareExecutor.execute {
+            // Dùng lại MỘT bộ tổng hợp cho mọi đoạn: nạp lại model
+            // Piper/khởi động TTS từng đoạn chậm hơn nhịp đoạn, tiếng
+            // lồng không bao giờ kịp phát.
+            var piperSynth: PiperSynth? = null
+            var systemTts: TextToSpeech? = null
             try {
+                if (AppSettings.voiceSource(this, lang) == VoiceSource.PIPER) {
+                    val voice = AppSettings.piperVoice(this, lang)
+                    if (!PiperVoiceStore.isInstalled(this, voice)) {
+                        throw IllegalStateException(
+                            "Chưa tải giọng Piper ${voice.label}. Hãy tải " +
+                                "trong Cài đặt → Dịch & lồng tiếng → Giọng đọc.",
+                        )
+                    }
+                    piperSynth = PiperSynth(this, voice)
+                } else {
+                    systemTts = openSystemTts(lang)
+                }
                 var prepared = 0
                 for (index in order) {
-                    if (destroyed) break
+                    if (destroyed || dubFailed) break
                     val file = dubFile(index)
                     if (!file.isFile || file.length() == 0L) {
-                        if (prepared == 0) {
-                            runOnUiThread {
-                                if (!destroyed && audioMode.playsDub) {
-                                    statusText.text =
-                                        "Đang chuẩn bị tiếng lồng…"
-                                }
-                            }
-                        }
-                        synthesizeSegment(index, file)
+                        synthesizeSegment(index, file, piperSynth, systemTts)
                     }
                     prepared++
-                    if (prepared == 1) {
+                    if (prepared == 1 && !dubReady) {
+                        dubReady = true
+                        VoiceErrorLog.log(
+                            this,
+                            "Xem trực tiếp: tiếng lồng đã sẵn sàng " +
+                                "(đoạn đầu xong).",
+                        )
                         runOnUiThread {
-                            if (!destroyed) {
-                                statusText.text = transcript.title
+                            if (!destroyed && audioMode.playsDub) {
+                                statusText.text =
+                                    "Tiếng lồng đã sẵn sàng · ${transcript.title}"
+                                applyAudioMode()
                             }
                         }
                     }
                 }
-            } catch (e: Exception) {
-                runOnUiThread {
-                    if (!destroyed) {
-                        statusText.text =
-                            "Không chuẩn bị được tiếng lồng: ${e.message}"
-                    }
-                }
+            } catch (e: Throwable) {
+                onDubError(e.message ?: e.javaClass.simpleName)
             } finally {
+                piperSynth?.shutdown()
+                try {
+                    systemTts?.stop()
+                } catch (_: Exception) {
+                }
+                systemTts?.shutdown()
                 preparing.set(false)
             }
         }
     }
 
-    private fun synthesizeSegment(index: Int, output: File) {
+    private fun synthesizeSegment(
+        index: Int,
+        output: File,
+        piperSynth: PiperSynth?,
+        systemTts: TextToSpeech?,
+    ) {
         val segment = transcript.segments[index]
         val text = segment.translatedText?.trim().orEmpty()
         if (text.isEmpty()) return
@@ -477,23 +594,13 @@ class PlayerActivity : Activity() {
         val slotSec = (segment.endSec - segment.startSec).coerceAtLeast(0.4)
         val rate = TranslateLogic.ttsSpeechRate(text, lang, slotSec)
         val tmp = File(output.parentFile, output.name + ".tmp")
-        if (AppSettings.voiceSource(this, lang) == VoiceSource.PIPER) {
-            val voice = AppSettings.piperVoice(this, lang)
-            if (!PiperVoiceStore.isInstalled(this, voice)) {
-                throw IllegalStateException(
-                    "Chưa tải giọng Piper ${voice.label}. Hãy tải trong " +
-                        "Cài đặt → Dịch & lồng tiếng → Giọng đọc.",
-                )
-            }
-            val synth = PiperSynth(this, voice)
-            try {
-                val (samples, sampleRate) = synth.synthesize(text, rate)
-                writeWav(tmp, samples, sampleRate)
-            } finally {
-                synth.shutdown()
-            }
+        if (piperSynth != null) {
+            val (samples, sampleRate) = piperSynth.synthesize(text, rate)
+            writeWav(tmp, samples, sampleRate)
+        } else if (systemTts != null) {
+            synthesizeSystemTts(systemTts, text, rate, tmp)
         } else {
-            synthesizeSystemTts(text, lang, rate, tmp)
+            throw IllegalStateException("Chưa mở được giọng đọc.")
         }
         if (tmp.isFile && tmp.length() > 0) {
             output.delete()
@@ -504,12 +611,8 @@ class PlayerActivity : Activity() {
         }
     }
 
-    private fun synthesizeSystemTts(
-        text: String,
-        lang: String,
-        rate: Float,
-        output: File,
-    ) {
+    /** Mở giọng hệ thống một lần, dùng lại cho mọi đoạn. */
+    private fun openSystemTts(lang: String): TextToSpeech {
         val initLatch = CountDownLatch(1)
         var initStatus = TextToSpeech.ERROR
         val tts = TextToSpeech(applicationContext) { status ->
@@ -545,44 +648,53 @@ class PlayerActivity : Activity() {
                     )
                 }
             }
-            val done = CountDownLatch(1)
-            var failed = false
-            tts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-                override fun onStart(utteranceId: String?) {}
-                override fun onDone(utteranceId: String?) {
-                    done.countDown()
-                }
-
-                @Deprecated("Deprecated in Java")
-                override fun onError(utteranceId: String?) {
-                    failed = true
-                    done.countDown()
-                }
-
-                override fun onError(utteranceId: String?, errorCode: Int) {
-                    failed = true
-                    done.countDown()
-                }
-            })
-            tts.setSpeechRate(rate)
-            val utteranceId = "watch-${System.nanoTime()}"
-            val params = Bundle().apply {
-                putString(TextToSpeech.Engine.KEY_PARAM_UTTERANCE_ID, utteranceId)
-            }
-            if (tts.synthesizeToFile(text, params, output, utteranceId) !=
-                TextToSpeech.SUCCESS
-            ) {
-                throw IllegalStateException("Giọng đọc từ chối đoạn văn bản.")
-            }
-            if (!done.await(90, TimeUnit.SECONDS) || failed) {
-                throw IllegalStateException("Giọng đọc lỗi khi tạo tiếng.")
-            }
-        } finally {
+            return tts
+        } catch (e: Throwable) {
             try {
-                tts.stop()
+                tts.shutdown()
             } catch (_: Exception) {
             }
-            tts.shutdown()
+            throw e
+        }
+    }
+
+    private fun synthesizeSystemTts(
+        tts: TextToSpeech,
+        text: String,
+        rate: Float,
+        output: File,
+    ) {
+        val done = CountDownLatch(1)
+        var failed = false
+        tts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+            override fun onStart(utteranceId: String?) {}
+            override fun onDone(utteranceId: String?) {
+                done.countDown()
+            }
+
+            @Deprecated("Deprecated in Java")
+            override fun onError(utteranceId: String?) {
+                failed = true
+                done.countDown()
+            }
+
+            override fun onError(utteranceId: String?, errorCode: Int) {
+                failed = true
+                done.countDown()
+            }
+        })
+        tts.setSpeechRate(rate)
+        val utteranceId = "watch-${System.nanoTime()}"
+        val params = Bundle().apply {
+            putString(TextToSpeech.Engine.KEY_PARAM_UTTERANCE_ID, utteranceId)
+        }
+        if (tts.synthesizeToFile(text, params, output, utteranceId) !=
+            TextToSpeech.SUCCESS
+        ) {
+            throw IllegalStateException("Giọng đọc từ chối đoạn văn bản.")
+        }
+        if (!done.await(90, TimeUnit.SECONDS) || failed) {
+            throw IllegalStateException("Giọng đọc lỗi khi tạo tiếng.")
         }
     }
 
@@ -630,7 +742,9 @@ class PlayerActivity : Activity() {
         if (index < 0) return
         val file = dubFile(index)
         if (!file.isFile || file.length() == 0L) {
-            statusText.text = "Đang chuẩn bị tiếng lồng…"
+            statusText.text =
+                "Đang chuẩn bị tiếng lồng… (đang nghe tiếng gốc)"
+            applyAudioMode()
             prepareDubAhead()
             return
         }
@@ -638,17 +752,46 @@ class PlayerActivity : Activity() {
         try {
             stopDub()
             dubPlayer = MediaPlayer().apply {
+                setAudioAttributes(
+                    AndroidAudioAttributes.Builder()
+                        .setUsage(AndroidAudioAttributes.USAGE_MEDIA)
+                        .setContentType(
+                            AndroidAudioAttributes.CONTENT_TYPE_SPEECH,
+                        )
+                        .build(),
+                )
+                setVolume(1f, 1f)
                 setDataSource(file.absolutePath)
                 prepare()
                 if (speed != 1f) {
                     playbackParams = playbackParams.setSpeed(speed)
                 }
-                setOnCompletionListener { stopDub() }
+                // Tổng hợp xong muộn: nhảy tới chỗ tương ứng trong đoạn.
+                val offsetMs = PlayerLogic.dubStartOffsetMs(
+                    transcript.segments[index], positionSec(),
+                )
+                if (offsetMs in 300 until duration - 200) {
+                    seekTo(offsetMs)
+                }
+                setOnCompletionListener {
+                    stopDub()
+                    applyAudioMode()
+                }
+                setOnErrorListener { _, what, extra ->
+                    onDubError("phát tiếng lồng lỗi ($what/$extra)")
+                    true
+                }
                 start()
             }
             dubPlayingIndex = index
-        } catch (_: Exception) {
-            stopDub()
+            dubReady = true
+            applyAudioMode()
+            VoiceErrorLog.log(
+                this,
+                "Xem trực tiếp: phát tiếng lồng đoạn ${index + 1}.",
+            )
+        } catch (e: Exception) {
+            onDubError(e.message ?: "không phát được tiếng lồng")
         }
     }
 

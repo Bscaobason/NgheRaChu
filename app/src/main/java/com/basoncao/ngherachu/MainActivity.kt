@@ -102,7 +102,6 @@ class MainActivity : Activity() {
     private lateinit var updateStatus: TextView
     private lateinit var installUpdateButton: Button
     private lateinit var settingsInfo: TextView
-    private var settingsLangButtons: Map<LangChoice, Button> = emptyMap()
     private var beamButtons: Map<Int, Button> = emptyMap()
     private lateinit var translateButton: Button
     private lateinit var dubButton: Button
@@ -113,12 +112,10 @@ class MainActivity : Activity() {
     private var qualityButtons: Map<DubVideoQuality, Button> = emptyMap()
     private var subtitleButtons: Map<SubtitleMode, Button> = emptyMap()
     private var audioModeButtons: Map<AudioMode, Button> = emptyMap()
-    private lateinit var modelStatus: TextView
-    private lateinit var modelProgress: ProgressBar
-    private lateinit var cancelModelButton: Button
-    private var modelDownloadButtons: List<Button> = emptyList()
     private lateinit var modelSettingsStatus: TextView
     private lateinit var modelSettingsProgress: ProgressBar
+    private lateinit var cancelModelSettingsButton: Button
+    private var modelSettingsDownloadButtons: List<Button> = emptyList()
     private lateinit var translateModelStatus: TextView
     private lateinit var translateModelDownloadButton: Button
     private lateinit var translateModelCancelButton: Button
@@ -130,12 +127,15 @@ class MainActivity : Activity() {
     private lateinit var cancelTranslateButton: Button
     private lateinit var geminiKeyInput: EditText
     private lateinit var geminiKeyStatus: TextView
+    private lateinit var geminiKeyList: LinearLayout
     private lateinit var voiceContainer: LinearLayout
     private var systemVoicesCache: Map<String, List<SystemVoices.Info>> = emptyMap()
     private val voiceDownloadCancel =
         java.util.concurrent.atomic.AtomicBoolean(false)
     @Volatile
     private var voiceDownloading: String? = null
+    private var voiceDownloadStatusText = ""
+    private var voiceDownloadStatusView: TextView? = null
     // Giọng Piper tự nhập (file/Drive): trạng thái giữ ngoài view vì mục
     // Giọng đọc dựng lại mỗi lần refreshVoiceSection().
     private var customVoiceStatusText = ""
@@ -188,7 +188,7 @@ class MainActivity : Activity() {
         JobManager.addListener(jobListener)
         DubManager.addListener(dubListener)
         ModelDownloadManager.addListener(modelListener)
-        refreshModelCard()
+        refreshModelStatus()
         // Ghi trực tiếp đang chạy dở thì gắn giao diện mới vào phiên ghi cũ.
         liveRecorder?.let { recorder ->
             if (recorder.isRunning) {
@@ -464,60 +464,6 @@ class MainActivity : Activity() {
                 LinearLayout.LayoutParams.WRAP_CONTENT,
             ).apply { topMargin = dp(16) }
         }
-        // Thẻ model nhận dạng: từ 1.2.0 model tải lần đầu cho APK nhẹ.
-        val modelCard = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            background = rounded(R.color.surface, R.color.border, 20)
-            setPadding(dp(18), dp(16), dp(18), dp(16))
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-            ).apply { bottomMargin = dp(14) }
-        }
-        modelCard.addView(text("Model nhận dạng", 17f, R.color.text_primary, bold = true))
-        modelStatus = text("", 13f, R.color.text_secondary).apply {
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-            ).apply { topMargin = dp(6) }
-        }
-        modelCard.addView(modelStatus)
-        val modelRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-            ).apply { topMargin = dp(10) }
-        }
-        val downloadVi = actionButton("Tải tiếng Việt") {
-            ModelDownloadManager.start(this, wantVi = true, wantEn = false)
-        }
-        val downloadEn = actionButton("Tải English") {
-            ModelDownloadManager.start(this, wantVi = false, wantEn = true)
-        }
-        val downloadBoth = actionButton("Tải cả hai") {
-            ModelDownloadManager.start(this, wantVi = true, wantEn = true)
-        }
-        modelDownloadButtons = listOf(downloadVi, downloadEn, downloadBoth)
-        modelRow.addView(downloadVi)
-        modelRow.addView(downloadEn)
-        modelRow.addView(downloadBoth)
-        modelCard.addView(modelRow)
-        modelProgress = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
-            max = 100
-            visibility = View.GONE
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-            ).apply { topMargin = dp(8) }
-        }
-        modelCard.addView(modelProgress)
-        cancelModelButton = secondaryButton("Hủy tải model") {
-            ModelDownloadManager.cancel()
-        }.apply { visibility = View.GONE }
-        modelCard.addView(cancelModelButton)
-        pane.addView(modelCard)
-
         val drop = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
@@ -953,34 +899,6 @@ class MainActivity : Activity() {
         // Nhận dạng
         val recognition = sectionCard("Nhận dạng")
         recognition.addView(
-            text("Ngôn ngữ mặc định", 15f, R.color.text_primary).apply {
-                layoutParams = LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT,
-                    LinearLayout.LayoutParams.WRAP_CONTENT,
-                ).apply { topMargin = dp(12) }
-            },
-        )
-        val settingsLangRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            background = rounded(R.color.surface_muted, null, 12)
-            setPadding(dp(3), dp(3), dp(3), dp(3))
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-            ).apply { topMargin = dp(8) }
-        }
-        settingsLangButtons = LangChoice.entries.associateWith { choice ->
-            Button(this).apply {
-                text = choice.label
-                isAllCaps = false
-                layoutParams = LinearLayout.LayoutParams(
-                    0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f,
-                )
-                setOnClickListener { selectLang(choice) }
-            }.also { settingsLangRow.addView(it) }
-        }
-        recognition.addView(settingsLangRow)
-        recognition.addView(
             text("Chất lượng nhận dạng", 15f, R.color.text_primary).apply {
                 layoutParams = LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT,
@@ -1062,15 +980,19 @@ class MainActivity : Activity() {
                 LinearLayout.LayoutParams.WRAP_CONTENT,
             ).apply { topMargin = dp(10) }
         }
-        modelSettingsRow.addView(actionButton("Tải tiếng Việt") {
+        val downloadVi = actionButton("Tải tiếng Việt") {
             ModelDownloadManager.start(this, wantVi = true, wantEn = false)
-        })
-        modelSettingsRow.addView(actionButton("Tải English") {
+        }
+        val downloadEn = actionButton("Tải English") {
             ModelDownloadManager.start(this, wantVi = false, wantEn = true)
-        })
-        modelSettingsRow.addView(actionButton("Tải cả hai") {
+        }
+        val downloadBoth = actionButton("Tải cả hai") {
             ModelDownloadManager.start(this, wantVi = true, wantEn = true)
-        })
+        }
+        modelSettingsDownloadButtons = listOf(downloadVi, downloadEn, downloadBoth)
+        modelSettingsRow.addView(downloadVi)
+        modelSettingsRow.addView(downloadEn)
+        modelSettingsRow.addView(downloadBoth)
         modelSection.addView(modelSettingsRow)
         modelSettingsProgress = ProgressBar(
             this, null, android.R.attr.progressBarStyleHorizontal,
@@ -1083,9 +1005,13 @@ class MainActivity : Activity() {
             ).apply { topMargin = dp(8) }
         }
         modelSection.addView(modelSettingsProgress)
-        modelSection.addView(secondaryButton("Hủy tải model") {
+        cancelModelSettingsButton = secondaryButton("Hủy tải model") {
             ModelDownloadManager.cancel()
-        }.apply { setTextColor(color(R.color.accent)) })
+        }.apply {
+            visibility = View.GONE
+            setTextColor(color(R.color.accent))
+        }
+        modelSection.addView(cancelModelSettingsButton)
         modelSection.addView(secondaryButton("Xóa model tiếng Việt") {
             confirmDeleteModel(ModelInstaller.VI)
         })
@@ -1185,8 +1111,20 @@ class MainActivity : Activity() {
                 13f, R.color.text_secondary,
             ),
         )
+        translate.addView(
+            text(
+                "Model Gemini: 3.5 Flash-Lite (tự chuyển 3.1 Flash-Lite " +
+                    "nếu tài khoản chưa được cấp model 3.5).",
+                13f, R.color.text_secondary,
+            ).apply {
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                ).apply { topMargin = dp(12) }
+            },
+        )
         geminiKeyInput = EditText(this).apply {
-            hint = "Dán API key Gemini (AIza…)"
+            hint = "Dán thêm API key Gemini (AIza…)"
             inputType = android.text.InputType.TYPE_CLASS_TEXT or
                 android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
             background = rounded(R.color.surface_muted, R.color.border, 12)
@@ -1204,14 +1142,36 @@ class MainActivity : Activity() {
                 LinearLayout.LayoutParams.WRAP_CONTENT,
             ).apply { topMargin = dp(8) }
         }
-        keyRow.addView(actionButton("Lưu API key") { saveGeminiKey() })
-        keyRow.addView(actionButton("Xóa API key") {
-            SecureKeyStore.clearGeminiKey(this)
-            geminiKeyInput.setText("")
-            refreshGeminiKeyStatus()
-            toast("Đã xóa API key Gemini khỏi máy.")
+        keyRow.addView(actionButton("Thêm key") { saveGeminiKey() })
+        keyRow.addView(actionButton("Xóa tất cả key") {
+            if (!SecureKeyStore.hasGeminiKey(this)) {
+                toast("Chưa có API key Gemini nào để xóa.")
+            } else {
+                AlertDialog.Builder(this)
+                    .setTitle("Xóa tất cả API key Gemini?")
+                    .setMessage(
+                        "Toàn bộ key Gemini đã lưu sẽ bị xóa khỏi máy. " +
+                            "Dịch Gemini sẽ không dùng được cho tới khi thêm key mới.",
+                    )
+                    .setPositiveButton("Xóa tất cả") { _, _ ->
+                        SecureKeyStore.clearGeminiKeys(this)
+                        geminiKeyInput.setText("")
+                        refreshGeminiKeyStatus()
+                        toast("Đã xóa tất cả API key Gemini khỏi máy.")
+                    }
+                    .setNegativeButton("Để lại", null)
+                    .show()
+            }
         })
         translate.addView(keyRow)
+        geminiKeyList = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { topMargin = dp(8) }
+        }
+        translate.addView(geminiKeyList)
         geminiKeyStatus = text("", 13f, R.color.text_secondary).apply {
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
@@ -1471,7 +1431,10 @@ class MainActivity : Activity() {
                     "từng đoạn, không cần ghép MP4 mới xem được. Xem link cần mạng; " +
                     "phải nhận dạng (và dịch, nếu muốn tiếng lồng) xong trước, " +
                     "không dịch thời gian thực.\n\n" +
-                    "Dịch Anh–Việt (ML Kit offline hoặc Gemini), tạo MP4 lưu ở " +
+                    "Dịch Anh–Việt (ML Kit offline hoặc Gemini 3.5 Flash-Lite, " +
+                    "tự chuyển 3.1 nếu tài khoản chưa được cấp; lưu được nhiều " +
+                    "API key Gemini, key hết hạn mức/không dùng được app tự " +
+                    "chuyển key khác), tạo MP4 lưu ở " +
                     "Downloads/NgheRaChu với âm thanh chọn được: lồng tiếng, tiếng gốc, " +
                     "hoặc cả hai track chọn khi xem (lồng tiếng mặc định); chất lượng " +
                     "video 360p–1080p/Cao nhất và phụ đề mềm (track chữ tắt/bật được " +
@@ -1533,7 +1496,7 @@ class MainActivity : Activity() {
         refreshSubtitleButtons()
         refreshAudioModeButtons()
         refreshVoiceSection()
-        refreshModelCard()
+        refreshModelStatus()
         selectLang(langChoice)
         val store = TranscriptStore(this)
         val historyCount = store.list().size
@@ -1568,54 +1531,45 @@ class MainActivity : Activity() {
         ).joinToString("\n")
     }
 
-    private fun refreshModelCard() {
-        val text = modelStatusText()
-        if (::modelStatus.isInitialized) modelStatus.text = text
-        if (::modelSettingsStatus.isInitialized) modelSettingsStatus.text = text
+    private fun refreshModelStatus() {
+        if (::modelSettingsStatus.isInitialized) {
+            modelSettingsStatus.text = modelStatusText()
+        }
     }
 
     private fun renderModelDownloadState(state: ModelDownloadState) {
         val running = state is ModelDownloadState.Running
-        if (::modelProgress.isInitialized) {
-            modelProgress.visibility = if (running) View.VISIBLE else View.GONE
-            if (state is ModelDownloadState.Running) {
-                modelProgress.progress = (state.progress * 100).toInt()
-            }
-        }
         if (::modelSettingsProgress.isInitialized) {
             modelSettingsProgress.visibility = if (running) View.VISIBLE else View.GONE
             if (state is ModelDownloadState.Running) {
                 modelSettingsProgress.progress = (state.progress * 100).toInt()
             }
         }
-        if (::cancelModelButton.isInitialized) {
-            cancelModelButton.visibility = if (running) View.VISIBLE else View.GONE
+        if (::cancelModelSettingsButton.isInitialized) {
+            cancelModelSettingsButton.visibility =
+                if (running) View.VISIBLE else View.GONE
         }
-        modelDownloadButtons.forEach { it.isEnabled = !running }
+        modelSettingsDownloadButtons.forEach { it.isEnabled = !running }
         when (state) {
             is ModelDownloadState.Running -> {
-                if (::modelStatus.isInitialized) {
-                    modelStatus.text = state.stage +
-                        " ${(state.progress * 100).toInt()}%"
-                }
                 if (::modelSettingsStatus.isInitialized) {
                     modelSettingsStatus.text = state.stage +
                         " ${(state.progress * 100).toInt()}%"
                 }
             }
             is ModelDownloadState.Done -> {
-                refreshModelCard()
+                refreshModelStatus()
                 toast(state.message)
             }
             is ModelDownloadState.Error -> {
-                refreshModelCard()
+                refreshModelStatus()
                 toast(state.message)
             }
             is ModelDownloadState.Cancelled -> {
-                refreshModelCard()
+                refreshModelStatus()
                 toast("Đã hủy tải model.")
             }
-            is ModelDownloadState.Idle -> refreshModelCard()
+            is ModelDownloadState.Idle -> refreshModelStatus()
         }
     }
 
@@ -1684,6 +1638,8 @@ class MainActivity : Activity() {
             )
             .setPositiveButton("Tải model ngay") { _, _ ->
                 ModelDownloadManager.start(this, wantVi, wantEn)
+                // Tiến độ/hủy tải nằm ở Cài đặt → Model nhận dạng.
+                selectTab(Tab.SETTINGS)
             }
             .setNeutralButton("Mở Cài đặt") { _, _ -> selectTab(Tab.SETTINGS) }
             .setNegativeButton("Để sau", null)
@@ -1747,36 +1703,77 @@ class MainActivity : Activity() {
                 },
             )
             val source = AppSettings.voiceSource(this, langCode)
+            // Thanh nguồn gọn một hàng: Giọng hệ thống | Piper ONNX.
+            val sourceRow = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                background = rounded(R.color.surface_muted, null, 12)
+                setPadding(dp(3), dp(3), dp(3), dp(3))
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                ).apply { topMargin = dp(8) }
+            }
             for (option in VoiceSource.entries) {
                 val selected = option == source
-                voiceContainer.addView(secondaryButton(
-                    (if (selected) "✓ " else "") + option.label,
-                ) {
-                    AppSettings.setVoiceSource(this, langCode, option)
-                    if (option == VoiceSource.PIPER) {
-                        val voice = AppSettings.piperVoice(this, langCode)
-                        if (!PiperVoiceStore.isInstalled(this, voice)) {
-                            toast(
-                                "Giọng Piper ${voice.label} chưa tải. Bấm " +
-                                    "“Tải giọng” bên dưới để tải khoảng " +
-                                    "${voice.approxBytes / 1_000_000} MB.",
-                            )
-                        }
-                    }
-                    refreshVoiceSection()
-                }.apply {
-                    setTextColor(
-                        color(if (selected) R.color.accent else R.color.text_primary),
+                sourceRow.addView(Button(this).apply {
+                    text = option.label
+                    isAllCaps = false
+                    textSize = 14f
+                    layoutParams = LinearLayout.LayoutParams(
+                        0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f,
                     )
+                    background = if (selected) {
+                        rounded(R.color.surface, R.color.border, 9)
+                    } else {
+                        rounded(android.R.color.transparent, null, 9)
+                    }
+                    setTextColor(
+                        color(
+                            if (selected) {
+                                R.color.text_primary
+                            } else {
+                                R.color.text_secondary
+                            },
+                        ),
+                    )
+                    typeface = if (selected) {
+                        Typeface.DEFAULT_BOLD
+                    } else {
+                        Typeface.DEFAULT
+                    }
+                    setOnClickListener {
+                        AppSettings.setVoiceSource(
+                            this@MainActivity, langCode, option,
+                        )
+                        if (option == VoiceSource.PIPER) {
+                            val voice = AppSettings.piperVoice(
+                                this@MainActivity, langCode,
+                            )
+                            if (!PiperVoiceStore.isInstalled(
+                                    this@MainActivity, voice,
+                                )
+                            ) {
+                                toast(
+                                    "Giọng Piper ${voice.label} chưa tải. " +
+                                        "Bấm “Đổi giọng” rồi “Tải” để tải " +
+                                        "khoảng " +
+                                        "${voice.approxBytes / 1_000_000} MB.",
+                                )
+                            }
+                        }
+                        refreshVoiceSection()
+                    }
                 })
             }
+            voiceContainer.addView(sourceRow)
             if (source == VoiceSource.SYSTEM) {
-                buildSystemVoiceRows(langCode)
+                buildSystemVoiceSummary(langCode)
             } else {
-                buildPiperVoiceRows(langCode)
+                buildPiperVoiceSummary(langCode)
             }
         }
         buildCustomVoiceSection()
+        buildVoiceErrorLogSection()
         // Nạp danh sách giọng hệ thống một lần (ngoài UI thread).
         if (systemVoicesCache.isEmpty()) {
             Thread {
@@ -1790,7 +1787,110 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun buildSystemVoiceRows(langCode: String) {
+    /** Nút nhỏ gọn trong hàng giọng đang chọn / hộp thoại chọn giọng. */
+    private fun smallVoiceButton(
+        label: String,
+        colorRes: Int = R.color.accent,
+        onClick: () -> Unit,
+    ): Button {
+        return Button(this).apply {
+            text = label
+            isAllCaps = false
+            textSize = 14f
+            setTextColor(color(colorRes))
+            background = rounded(R.color.surface_muted, null, 10)
+            minWidth = 0
+            minimumWidth = 0
+            minHeight = dp(40)
+            minimumHeight = dp(40)
+            setPadding(dp(12), dp(6), dp(12), dp(6))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { marginStart = dp(6) }
+            setOnClickListener { onClick() }
+        }
+    }
+
+    /**
+     * Một hàng gọn duy nhất cho giọng đang chọn: tên giọng + Nghe thử +
+     * Đổi giọng. Danh sách đầy đủ nằm trong hộp thoại khi bấm Đổi giọng,
+     * không bày hàng chục nút lớn trong Cài đặt nữa.
+     */
+    private fun currentVoiceRow(
+        label: String,
+        onPreview: () -> Unit,
+        onChange: () -> Unit,
+    ): LinearLayout {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = rounded(R.color.surface, R.color.border, 12)
+            setPadding(dp(12), dp(8), dp(8), dp(8))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { topMargin = dp(8) }
+        }
+        row.addView(text(label, 15f, R.color.text_primary).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f,
+            )
+        })
+        row.addView(smallVoiceButton("Nghe thử") { onPreview() })
+        row.addView(smallVoiceButton("Đổi giọng") { onChange() })
+        return row
+    }
+
+    /** Hàng gọn trong hộp thoại chọn giọng: nhãn + dấu ✓ nếu đang chọn. */
+    private fun voicePickerRow(
+        label: String,
+        selected: Boolean,
+        onClick: () -> Unit,
+    ): LinearLayout {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(16), dp(12), dp(16), dp(12))
+            isClickable = true
+            setOnClickListener { onClick() }
+        }
+        row.addView(
+            text(
+                label, 15f,
+                if (selected) R.color.accent else R.color.text_primary,
+                bold = selected,
+            ).apply {
+                layoutParams = LinearLayout.LayoutParams(
+                    0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f,
+                )
+            },
+        )
+        row.addView(text(
+            if (selected) "✓" else "", 16f, R.color.accent, bold = true,
+        ).apply {
+            gravity = Gravity.END
+            layoutParams = LinearLayout.LayoutParams(
+                dp(28), LinearLayout.LayoutParams.WRAP_CONTENT,
+            )
+        })
+        return row
+    }
+
+    /** Hộp thoại danh sách giọng cuộn được, hàng gọn. */
+    private fun showVoicePickerDialog(
+        title: String,
+        content: LinearLayout,
+    ): AlertDialog {
+        val scroll = ScrollView(this).apply { addView(content) }
+        return AlertDialog.Builder(this)
+            .setTitle(title)
+            .setView(scroll)
+            .setNegativeButton("Đóng", null)
+            .show()
+    }
+
+    private fun buildSystemVoiceSummary(langCode: String) {
         val voices = systemVoicesCache[langCode]
         if (voices == null) {
             voiceContainer.addView(
@@ -1818,116 +1918,270 @@ class MainActivity : Activity() {
             voiceContainer.addView(
                 text(
                     "Giọng đã chọn trước đây không còn trên máy, app sẽ dùng " +
-                        "giọng mặc định. Hãy chọn lại bên dưới.",
+                        "giọng mặc định. Bấm “Đổi giọng” để chọn lại.",
                     13f, R.color.danger,
                 ),
             )
         }
-        voiceContainer.addView(secondaryButton(
-            (if (picked == null) "✓ " else "") + "Mặc định của máy",
-        ) {
-            AppSettings.setSystemVoiceName(this, langCode, null)
-            refreshVoiceSection()
-        }.apply {
-            setTextColor(
-                color(if (picked == null) R.color.accent else R.color.text_primary),
-            )
-        })
-        for (voice in voices) {
-            val selected = voice.name == picked
-            voiceContainer.addView(secondaryButton(
-                (if (selected) "✓ " else "") + voice.label,
-            ) {
-                AppSettings.setSystemVoiceName(this, langCode, voice.name)
-                refreshVoiceSection()
-            }.apply {
-                setTextColor(
-                    color(if (selected) R.color.accent else R.color.text_primary),
-                )
-            })
-        }
-        voiceContainer.addView(secondaryButton("Nghe thử giọng hệ thống") {
-            previewSystemVoice(langCode)
-        }.apply { setTextColor(color(R.color.accent)) })
+        val currentLabel = voices.firstOrNull { it.name == picked }?.label
+            ?: "Mặc định của máy"
+        voiceContainer.addView(currentVoiceRow(
+            label = currentLabel,
+            onPreview = { previewSystemVoice(langCode) },
+            onChange = { showSystemVoicePicker(langCode, voices, picked) },
+        ))
     }
 
-    private fun buildPiperVoiceRows(langCode: String) {
+    /** Danh sách giọng hệ thống trong hộp thoại: bấm hàng là chọn + nghe thử. */
+    private fun showSystemVoicePicker(
+        langCode: String,
+        voices: List<SystemVoices.Info>,
+        picked: String?,
+    ) {
+        var dialog: AlertDialog? = null
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(0, dp(4), 0, dp(4))
+        }
+        content.addView(voicePickerRow("Mặc định của máy", picked == null) {
+            AppSettings.setSystemVoiceName(this, langCode, null)
+            dialog?.dismiss()
+            refreshVoiceSection()
+            previewSystemVoice(langCode)
+        })
+        for (voice in voices) {
+            content.addView(voicePickerRow(voice.label, voice.name == picked) {
+                AppSettings.setSystemVoiceName(this, langCode, voice.name)
+                dialog?.dismiss()
+                refreshVoiceSection()
+                previewSystemVoice(langCode)
+            })
+        }
+        dialog = showVoicePickerDialog(
+            if (langCode == "vi") {
+                "Chọn giọng đọc tiếng Việt"
+            } else {
+                "Chọn giọng đọc English"
+            },
+            content,
+        )
+    }
+
+    private fun piperVoiceStatusText(voice: PiperVoice): String {
+        val installed = PiperVoiceStore.isInstalled(this, voice)
+        return when {
+            voice.custom && installed ->
+                "giọng của anh · đã tải ${LinkResolver.formatBytes(
+                    PiperVoiceStore.installedBytes(this, voice),
+                )}"
+            installed ->
+                "đã tải ${LinkResolver.formatBytes(
+                    PiperVoiceStore.installedBytes(this, voice),
+                )}"
+            else -> "chưa tải · khoảng ${voice.approxBytes / 1_000_000} MB"
+        }
+    }
+
+    private fun buildPiperVoiceSummary(langCode: String) {
         val chosen = AppSettings.piperVoice(this, langCode)
+        val chosenInstalled = PiperVoiceStore.isInstalled(this, chosen)
+        voiceContainer.addView(currentVoiceRow(
+            label = "${chosen.label}\n${piperVoiceStatusText(chosen)}",
+            onPreview = {
+                if (chosenInstalled) {
+                    previewPiperVoice(chosen)
+                } else {
+                    toast(
+                        "Giọng ${chosen.label} chưa tải. Bấm “Đổi giọng” " +
+                            "rồi “Tải” để tải khoảng " +
+                            "${chosen.approxBytes / 1_000_000} MB.",
+                    )
+                }
+            },
+            onChange = { showPiperVoicePicker(langCode) },
+        ))
+        if (chosen.custom && chosenInstalled &&
+            !PiperVoiceStore.hasPronunciationData(this, chosen)
+        ) {
+            val standard = PiperCatalog.defaultFor(langCode)
+            voiceContainer.addView(
+                text(
+                    "Giọng này cần dữ liệu phát âm dùng chung: hãy tải " +
+                        "giọng chuẩn ${standard.label} một lần (trong " +
+                        "“Đổi giọng”) rồi giọng này dùng được.",
+                    12f, R.color.danger,
+                ),
+            )
+        }
+        // Tiến độ tải giọng Piper của ngôn ngữ này, hiện ngay dưới hàng
+        // giọng đang chọn kèm nút hủy, không cần mở hộp thoại.
+        val downloading = voiceDownloading?.let {
+            PiperVoiceStore.find(this, it)
+        }
+        if (downloading != null && downloading.langCode == langCode) {
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                ).apply { topMargin = dp(8) }
+            }
+            val status = text(
+                voiceDownloadStatusText.ifEmpty {
+                    "Đang tải giọng ${downloading.label}…"
+                },
+                13f, R.color.text_secondary,
+            ).apply {
+                layoutParams = LinearLayout.LayoutParams(
+                    0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f,
+                )
+            }
+            voiceDownloadStatusView = status
+            row.addView(status)
+            row.addView(smallVoiceButton("Hủy tải", R.color.danger) {
+                voiceDownloadCancel.set(true)
+                voiceDownloadStatusText = "Đang hủy tải giọng…"
+                voiceDownloadStatusView?.text = voiceDownloadStatusText
+            })
+            voiceContainer.addView(row)
+        }
+    }
+
+    /**
+     * Danh sách giọng Piper (chuẩn + tự nhập) trong hộp thoại: bấm hàng
+     * là chọn (đã tải thì nghe thử luôn và đóng), tải/xóa/đổi tên bằng
+     * nút nhỏ ngay trong từng hàng.
+     */
+    private fun showPiperVoicePicker(langCode: String) {
+        var dialog: AlertDialog? = null
+        val chosen = AppSettings.piperVoice(this, langCode)
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(0, dp(4), 0, dp(4))
+        }
         for (voice in PiperVoiceStore.allForLang(this, langCode)) {
             val installed = PiperVoiceStore.isInstalled(this, voice)
             val selected = voice.id == chosen.id
-            val sizeText = when {
-                voice.custom && installed ->
-                    "giọng của anh, ${LinkResolver.formatBytes(
-                        PiperVoiceStore.installedBytes(this, voice),
-                    )}"
-                installed ->
-                    "đã tải ${LinkResolver.formatBytes(
-                        PiperVoiceStore.installedBytes(this, voice),
-                    )}"
-                else -> "chưa tải, khoảng ${voice.approxBytes / 1_000_000} MB"
+            val item = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(16), dp(10), dp(16), dp(10))
+                isClickable = true
+                setOnClickListener {
+                    AppSettings.setPiperVoice(this@MainActivity, voice)
+                    if (installed) {
+                        dialog?.dismiss()
+                        refreshVoiceSection()
+                        previewPiperVoice(voice)
+                    } else {
+                        refreshVoiceSection()
+                        toast(
+                            "Đã chọn giọng ${voice.label}, giọng chưa tải. " +
+                                "Bấm “Tải” ngay trong danh sách này.",
+                        )
+                        dialog?.dismiss()
+                        showPiperVoicePicker(langCode)
+                    }
+                }
             }
-            voiceContainer.addView(secondaryButton(
-                (if (selected) "✓ " else "") +
-                    "${voice.label} ($sizeText)",
-            ) {
-                AppSettings.setPiperVoice(this, voice)
-                refreshVoiceSection()
-            }.apply {
-                setTextColor(
-                    color(if (selected) R.color.accent else R.color.text_primary),
+            val titleRow = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            titleRow.addView(
+                text(
+                    "${voice.label} · ${piperVoiceStatusText(voice)}", 15f,
+                    if (selected) R.color.accent else R.color.text_primary,
+                    bold = selected,
+                ).apply {
+                    layoutParams = LinearLayout.LayoutParams(
+                        0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f,
+                    )
+                },
+            )
+            titleRow.addView(text(
+                if (selected) "✓" else "", 16f, R.color.accent, bold = true,
+            ).apply {
+                gravity = Gravity.END
+                layoutParams = LinearLayout.LayoutParams(
+                    dp(28), LinearLayout.LayoutParams.WRAP_CONTENT,
                 )
             })
-            voiceContainer.addView(
-                text(voice.licenseNote, 12f, R.color.text_secondary),
-            )
+            item.addView(titleRow)
+            item.addView(text(voice.licenseNote, 12f, R.color.text_secondary))
+            if (voice.custom && installed &&
+                !PiperVoiceStore.hasPronunciationData(this, voice)
+            ) {
+                val standard = PiperCatalog.defaultFor(langCode)
+                item.addView(
+                    text(
+                        "Cần dữ liệu phát âm dùng chung: tải giọng chuẩn " +
+                            "${standard.label} một lần rồi giọng này dùng được.",
+                        12f, R.color.danger,
+                    ),
+                )
+            }
+            val actions = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                ).apply { topMargin = dp(6) }
+            }
+            // Đẩy các nút hành động sang phải, hàng vẫn gọn một dòng.
+            actions.addView(View(this).apply {
+                layoutParams = LinearLayout.LayoutParams(
+                    0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f,
+                )
+            })
             if (!installed) {
                 if (voiceDownloading == voice.id) {
-                    voiceContainer.addView(secondaryButton("Hủy tải giọng") {
+                    actions.addView(smallVoiceButton("Hủy tải", R.color.danger) {
                         voiceDownloadCancel.set(true)
-                    }.apply { setTextColor(color(R.color.danger)) })
+                        dialog?.dismiss()
+                        refreshVoiceSection()
+                    })
                 } else {
-                    voiceContainer.addView(secondaryButton(
-                        "Tải giọng ${voice.label}",
-                    ) { downloadPiperVoice(voice) }.apply {
-                        setTextColor(color(R.color.accent))
+                    actions.addView(smallVoiceButton("Tải") {
+                        dialog?.dismiss()
+                        downloadPiperVoice(voice)
                     })
                 }
             } else {
-                if (voice.custom &&
-                    !PiperVoiceStore.hasPronunciationData(this, voice)
-                ) {
-                    val standard = PiperCatalog.defaultFor(langCode)
-                    voiceContainer.addView(
-                        text(
-                            "Giọng này cần dữ liệu phát âm dùng chung: hãy " +
-                                "tải giọng chuẩn ${standard.label} một lần " +
-                                "rồi giọng này dùng được.",
-                            12f, R.color.danger,
-                        ),
-                    )
-                }
-                voiceContainer.addView(secondaryButton("Nghe thử ${voice.label}") {
+                actions.addView(smallVoiceButton("Nghe thử") {
                     previewPiperVoice(voice)
-                }.apply { setTextColor(color(R.color.accent)) })
+                })
                 if (voice.custom) {
-                    voiceContainer.addView(
-                        secondaryButton("Đổi tên giọng ${voice.label}") {
-                            renameCustomVoice(voice)
-                        },
-                    )
+                    actions.addView(smallVoiceButton(
+                        "Đổi tên", R.color.text_primary,
+                    ) {
+                        dialog?.dismiss()
+                        renameCustomVoice(voice)
+                    })
                 }
-                voiceContainer.addView(secondaryButton("Xóa giọng ${voice.label}") {
+                actions.addView(smallVoiceButton("Xóa", R.color.danger) {
+                    dialog?.dismiss()
                     if (voice.custom) {
                         confirmDeleteCustomVoice(voice)
                     } else {
-                        PiperVoiceStore.delete(this, voice)
+                        PiperVoiceStore.delete(this@MainActivity, voice)
                         toast("Đã xóa giọng ${voice.label} khỏi máy.")
                         refreshVoiceSection()
                     }
                 })
             }
+            item.addView(actions)
+            content.addView(item)
         }
+        dialog = showVoicePickerDialog(
+            if (langCode == "vi") {
+                "Chọn giọng Piper tiếng Việt"
+            } else {
+                "Chọn giọng Piper English"
+            },
+            content,
+        )
     }
 
     private fun downloadPiperVoice(voice: PiperVoice) {
@@ -1937,6 +2191,7 @@ class MainActivity : Activity() {
         }
         voiceDownloading = voice.id
         voiceDownloadCancel.set(false)
+        voiceDownloadStatusText = "Đang tải giọng ${voice.label}…"
         refreshVoiceSection()
         toast("Đang tải giọng ${voice.label}…")
         Thread {
@@ -1946,22 +2201,32 @@ class MainActivity : Activity() {
                     isCancelled = { voiceDownloadCancel.get() },
                 ) { done, total, extracting ->
                     runOnUiThread {
-                        if (extracting) {
-                            toast("Đang giải nén giọng ${voice.label}…")
-                        } else if (total > 0 && done % (8 * 1024 * 1024) < 65536) {
-                            toast(
-                                "Tải giọng ${voice.label}: " +
-                                    "${done * 100 / total}%",
-                            )
+                        voiceDownloadStatusText = when {
+                            extracting ->
+                                "Đang giải nén giọng ${voice.label}…"
+                            total > 0 ->
+                                "Đang tải giọng ${voice.label}: " +
+                                    "${done * 100 / total}% (" +
+                                    "${LinkResolver.formatBytes(done)} / " +
+                                    "${LinkResolver.formatBytes(total)})"
+                            else ->
+                                "Đang tải giọng ${voice.label}: " +
+                                    LinkResolver.formatBytes(done)
                         }
+                        voiceDownloadStatusView?.text =
+                            voiceDownloadStatusText
                     }
                 }
                 runOnUiThread {
+                    voiceDownloading = null
+                    voiceDownloadStatusText = ""
                     toast("Đã tải xong giọng ${voice.label}.")
                     refreshVoiceSection()
                 }
             } catch (e: Exception) {
                 runOnUiThread {
+                    voiceDownloading = null
+                    voiceDownloadStatusText = ""
                     toast(e.message ?: "Tải giọng lỗi. Hãy thử lại.")
                     refreshVoiceSection()
                 }
@@ -1969,6 +2234,42 @@ class MainActivity : Activity() {
                 voiceDownloading = null
             }
         }.start()
+    }
+
+    /** Nhật ký lỗi giọng đọc gần nhất + nút xóa, để có dữ kiện sửa lỗi. */
+    private fun buildVoiceErrorLogSection() {
+        voiceContainer.addView(
+            text("Nhật ký lỗi giọng đọc", 15f, R.color.text_primary, bold = true)
+                .apply {
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT,
+                    ).apply { topMargin = dp(18) }
+                },
+        )
+        voiceContainer.addView(
+            text(
+                "Ghi giai đoạn mở/tạo tiếng Piper gần nhất. Nếu app bị " +
+                    "văng khi nghe thử/lồng tiếng, mở lại Cài đặt xem " +
+                    "dòng cuối cùng rồi chụp gửi để sửa đúng chỗ.",
+                13f, R.color.text_secondary,
+            ),
+        )
+        voiceContainer.addView(
+            text(VoiceErrorLog.read(this), 12f, R.color.text_secondary)
+                .apply {
+                    background = rounded(R.color.surface_muted, null, 12)
+                    setPadding(dp(12), dp(10), dp(12), dp(10))
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT,
+                    ).apply { topMargin = dp(8) }
+                },
+        )
+        voiceContainer.addView(secondaryButton("Xóa nhật ký lỗi giọng đọc") {
+            VoiceErrorLog.clear(this)
+            refreshVoiceSection()
+        })
     }
 
     private fun previewSystemVoice(langCode: String) {
@@ -2017,6 +2318,7 @@ class MainActivity : Activity() {
 
     private fun previewPiperVoice(voice: PiperVoice) {
         toast("Đang tạo tiếng nghe thử ${voice.label}…")
+        VoiceErrorLog.log(this, "Nghe thử giọng ${voice.label}: bắt đầu.")
         Thread {
             var synth: PiperSynth? = null
             try {
@@ -2024,13 +2326,33 @@ class MainActivity : Activity() {
                 val (samples, sampleRate) = synth.synthesize(
                     VoiceLogic.sampleText(voice.langCode), 1.0f,
                 )
-                VoicePreview.playPcm(samples, sampleRate)
-            } catch (e: Exception) {
+                VoiceErrorLog.log(
+                    this,
+                    "Nghe thử giọng ${voice.label}: tạo tiếng OK " +
+                        "(${samples.size} mẫu, $sampleRate Hz).",
+                )
+                VoicePreview.playPcm(samples, sampleRate) { error ->
+                    VoiceErrorLog.log(
+                        this,
+                        "Nghe thử giọng ${voice.label}: $error",
+                    )
+                    runOnUiThread { toast(error) }
+                }
+            } catch (e: Throwable) {
+                // Bắt cả Error phía Kotlin; native đã được kiểm tra
+                // hợp lệ trước khi gọi nên không còn đường _Exit.
+                VoiceErrorLog.log(
+                    this,
+                    "Nghe thử giọng ${voice.label}: lỗi — " +
+                        (e.message ?: e.javaClass.simpleName),
+                )
                 runOnUiThread {
                     toast(
-                        "Không đọc thử được giọng Piper: " +
-                            (e.message ?: e.javaClass.simpleName),
+                        "Không đọc thử được giọng ${voice.label}: " +
+                            (e.message ?: e.javaClass.simpleName) +
+                            " Chi tiết trong Nhật ký lỗi giọng đọc.",
                     )
+                    refreshVoiceSection()
                 }
             } finally {
                 synth?.shutdown()
@@ -2060,7 +2382,8 @@ class MainActivity : Activity() {
             text(
                 "Nhập giọng Piper (.onnx + .onnx.json) từ file trên máy, " +
                     "hoặc dán link thư mục/file Google Drive công khai để " +
-                    "app tự tải về. Giọng nhập hiện trong danh sách Piper " +
+                    "app tự tải về. Giọng nhập hiện trong hộp thoại “Đổi " +
+                    "giọng” của Piper " +
                     "theo ngôn ngữ của giọng. Anh tự chịu trách nhiệm về " +
                     "quyền sử dụng giọng mình nhập.",
                 13f, R.color.text_secondary,
@@ -2337,8 +2660,8 @@ class MainActivity : Activity() {
                 runOnUiThread {
                     selectCustomVoice(voice)
                     setCustomVoiceStatus(
-                        "Đã nhập giọng ${voice.label}. Bấm Nghe thử trong " +
-                            "danh sách Piper để kiểm tra.",
+                        "Đã nhập giọng ${voice.label}. Bấm Nghe thử ở hàng " +
+                            "giọng đang chọn để kiểm tra.",
                     )
                     toast("Đã nhập giọng ${voice.label}.")
                 }
@@ -2501,7 +2824,7 @@ class MainActivity : Activity() {
                         selectCustomVoice(voice)
                         setCustomVoiceStatus(
                             "Đã tải xong giọng ${voice.label}. Bấm Nghe " +
-                                "thử trong danh sách Piper để kiểm tra.",
+                                "thử ở hàng giọng đang chọn để kiểm tra.",
                         )
                         toast("Đã tải xong giọng ${voice.label}.")
                     }
@@ -2617,8 +2940,8 @@ class MainActivity : Activity() {
                 runOnUiThread {
                     selectCustomVoice(voice)
                     setCustomVoiceStatus(
-                        "Đã tải xong giọng ${voice.label}. Bấm Nghe thử " +
-                            "trong danh sách Piper để kiểm tra.",
+                        "Đã tải xong giọng ${voice.label}. Bấm “Đổi giọng” " +
+                            "để chọn và nghe thử.",
                     )
                     toast("Đã tải xong giọng ${voice.label}.")
                 }
@@ -2691,11 +3014,12 @@ class MainActivity : Activity() {
 
     // ------------------------------------------------------------- trạng thái
 
+    /** Thanh chọn ngôn ngữ đầu màn hình; lựa chọn lưu bền làm mặc định lần mở sau. */
     private fun selectLang(choice: LangChoice) {
         langChoice = choice
         AppSettings.setDefaultLang(this, choice)
-        for (buttons in listOf(langButtons, settingsLangButtons)) {
-            for ((key, button) in buttons) {
+        run {
+            for ((key, button) in langButtons) {
                 val selected = key == choice
                 button.background = if (selected) {
                     rounded(R.color.surface, R.color.border, 9)
@@ -3133,12 +3457,81 @@ class MainActivity : Activity() {
 
     private fun refreshGeminiKeyStatus() {
         if (!::geminiKeyStatus.isInitialized) return
-        geminiKeyStatus.text = if (SecureKeyStore.hasGeminiKey(this)) {
-            "Đã lưu API key Gemini (mã hóa trong máy, không hiện lại). " +
-                "Dán key mới và bấm Lưu để thay."
-        } else {
+        val keys = SecureKeyStore.geminiKeys(this)
+        if (::geminiKeyList.isInitialized) {
+            geminiKeyList.removeAllViews()
+            val timeFormat = java.text.SimpleDateFormat(
+                "HH:mm dd/MM", java.util.Locale("vi", "VN"),
+            )
+            keys.forEachIndexed { index, entry ->
+                val row = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = android.view.Gravity.CENTER_VERTICAL
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT,
+                    ).apply { topMargin = dp(6) }
+                }
+                val lastUsed = if (entry.lastUsedMs > 0) {
+                    " · lần cuối " + timeFormat.format(java.util.Date(entry.lastUsedMs))
+                } else {
+                    ""
+                }
+                row.addView(
+                    text(
+                        "Key ${index + 1} · ${GeminiKeyLogic.masked(entry.key)} — " +
+                            GeminiKeyLogic.statusLabel(entry.status) + lastUsed,
+                        13f, R.color.text_primary,
+                    ).apply {
+                        layoutParams = LinearLayout.LayoutParams(
+                            0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f,
+                        )
+                    },
+                )
+                row.addView(
+                    Button(this).apply {
+                        text = "Xóa"
+                        isAllCaps = false
+                        setTextColor(color(R.color.danger))
+                        background = rounded(R.color.surface_muted, null, 12)
+                        layoutParams = LinearLayout.LayoutParams(
+                            LinearLayout.LayoutParams.WRAP_CONTENT,
+                            LinearLayout.LayoutParams.WRAP_CONTENT,
+                        ).apply { marginStart = dp(8) }
+                        setOnClickListener {
+                            AlertDialog.Builder(this@MainActivity)
+                                .setTitle("Xóa key ${index + 1}?")
+                                .setMessage(
+                                    "Key ${GeminiKeyLogic.masked(entry.key)} sẽ bị " +
+                                        "xóa khỏi máy.",
+                                )
+                                .setPositiveButton("Xóa") { _, _ ->
+                                    SecureKeyStore.removeGeminiKey(
+                                        this@MainActivity, index,
+                                    )
+                                    refreshGeminiKeyStatus()
+                                    toast("Đã xóa key ${index + 1}.")
+                                }
+                                .setNegativeButton("Để lại", null)
+                                .show()
+                        }
+                    },
+                )
+                geminiKeyList.addView(row)
+            }
+        }
+        geminiKeyStatus.text = if (keys.isEmpty()) {
             "Chưa có API key Gemini. Lấy key miễn phí tại Google AI Studio, " +
-                "dán vào ô trên rồi bấm Lưu. Key chỉ lưu mã hóa trên máy này."
+                "dán vào ô trên rồi bấm Thêm key. Có thể lưu nhiều key: key này " +
+                "hết hạn mức hoặc không dùng được, app tự chuyển sang key khác. " +
+                "Key chỉ lưu mã hóa trên máy này."
+        } else {
+            "Đã lưu ${keys.size} API key Gemini (mã hóa trong máy, chỉ hiện " +
+                "4 ký tự cuối). Key này hết hạn mức/không dùng được, app tự " +
+                "chuyển sang key khác (mỗi key chỉ thử một lần trong một " +
+                "lượt dịch). Lưu ý: hạn mức Gemini tính theo dự án " +
+                "Google — nhiều key cùng một dự án vẫn chung hạn mức, muốn " +
+                "cộng dồn phải lấy key từ các dự án khác nhau."
         }
     }
 
@@ -3149,12 +3542,16 @@ class MainActivity : Activity() {
             return
         }
         try {
-            SecureKeyStore.saveGeminiKey(this, key)
+            val added = SecureKeyStore.addGeminiKey(this, key)
             geminiKeyInput.setText("")
+            if (!added) {
+                toast("Key này đã có trong danh sách rồi.")
+                return
+            }
             AppSettings.setTranslateEngine(this, "gemini")
             refreshTranslateEngineButtons()
             refreshGeminiKeyStatus()
-            toast("Đã lưu API key và chuyển cách dịch sang Gemini.")
+            toast("Đã thêm API key và chuyển cách dịch sang Gemini.")
         } catch (e: Exception) {
             toast("Lưu API key thất bại: ${e.message}")
         }

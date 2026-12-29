@@ -471,12 +471,17 @@ object LinkResolver {
                         },
                     ),
                 )
-            return PlaybackStreams(
-                videoUrl = videoOnly.content,
-                audioUrl = audio?.content,
-                title = title,
-                videoHeight = videoOnly.height,
-            )
+            if (audio != null) {
+                return PlaybackStreams(
+                    videoUrl = videoOnly.content,
+                    audioUrl = audio.content,
+                    title = title,
+                    videoHeight = videoOnly.height,
+                )
+            }
+            // Luồng hình không tiếng mà không có luồng tiếng riêng:
+            // rơi xuống luồng progressive có sẵn tiếng ở dưới, tuyệt
+            // đối không trả luồng câm cho chế độ Tiếng gốc.
         }
         val progressive = pick(usable(info.videoStreams ?: emptyList()))
             ?: throw LinkException(
