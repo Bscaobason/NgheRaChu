@@ -70,6 +70,18 @@ class LinkLogicTest {
     }
 
     @Test
+    fun pickVideoQuality() {
+        val heights = listOf(144, 360, 480, 720, 1080, 1440)
+        assertEquals(1, LinkLogic.pickBestHeightIndex(heights, 360))
+        assertEquals(3, LinkLogic.pickBestHeightIndex(heights, 720))
+        assertEquals(4, LinkLogic.pickBestHeightIndex(heights, 1080))
+        assertEquals(5, LinkLogic.pickBestHeightIndex(heights, 0)) // Cao nhất
+        // Không có mức thấp hơn mức chọn: lấy mức thấp nhất còn lại.
+        assertEquals(0, LinkLogic.pickBestHeightIndex(listOf(720, 1080), 360))
+        assertEquals(-1, LinkLogic.pickBestHeightIndex(emptyList(), 720))
+    }
+
+    @Test
     fun namesAndLabels() {
         assertEquals("mp3", LinkLogic.mediaExtension("https://x.com/a/b.MP3?dl=1"))
         assertNull(LinkLogic.mediaExtension("https://x.com/watch?v=1"))

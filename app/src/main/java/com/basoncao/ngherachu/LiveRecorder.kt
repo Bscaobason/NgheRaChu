@@ -132,8 +132,8 @@ class LiveRecorder(
     private fun runLoop() {
         var audioRecord: AudioRecord? = null
         try {
-            listener.onStage("Đang chuẩn bị model…")
-            val files = NativeEngine.prepareModels(context) { listener.onStage(it) }
+            listener.onStage("Đang kiểm tra model…")
+            val files = NativeEngine.prepareModels(context, langChoice)
 
             val minBuffer = AudioRecord.getMinBufferSize(
                 SAMPLE_RATE,

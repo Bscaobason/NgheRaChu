@@ -29,3 +29,6 @@ keystore.properties
 
 # Bản clone upstream khi build native
 .tinyasr-upstream/
+
+# AAR sherpa-onnx do CI tải, không commit (khoảng 50 MB)
+app/libs/*.aar

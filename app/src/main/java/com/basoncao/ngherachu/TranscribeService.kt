@@ -149,10 +149,8 @@ class TranscribeService : Service() {
                 )
                 uri = Uri.fromFile(tempFile)
             }
-            stage("Đang chuẩn bị model…", -1f)
-            val files = NativeEngine.prepareModels(applicationContext) { text ->
-                stage(text, -1f)
-            }
+            stage("Đang kiểm tra model…", -1f)
+            val files = NativeEngine.prepareModels(applicationContext, langChoice)
             if (JobManager.cancelRequested.get()) throw MediaDecoder.CancelledException()
 
             val words = mutableListOf<Word>()

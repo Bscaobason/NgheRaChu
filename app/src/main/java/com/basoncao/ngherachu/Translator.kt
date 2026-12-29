@@ -1,9 +1,13 @@
 package com.basoncao.ngherachu
 
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import com.google.android.gms.tasks.Tasks
 import com.google.mlkit.common.model.DownloadConditions
+import com.google.mlkit.common.model.RemoteModelManager
 import com.google.mlkit.nl.translate.TranslateLanguage
+import com.google.mlkit.nl.translate.TranslateRemoteModel
 import com.google.mlkit.nl.translate.Translation
 import com.google.mlkit.nl.translate.TranslatorOptions
 import org.json.JSONArray
@@ -45,7 +49,7 @@ object Translator {
         val texts = transcript.segments.map { it.text }
         val translated = when (AppSettings.translateEngine(context)) {
             "gemini" -> translateGemini(context, texts, source, target, isCancelled, onProgress)
-            else -> translateOffline(texts, source, target, isCancelled, onProgress)
+            else -> translateOffline(context, texts, source, target, isCancelled, onProgress)
         }
         return transcript.copy(
             segments = transcript.segments.mapIndexed { index, segment ->
@@ -58,6 +62,7 @@ object Translator {
     // ------------------------------------------------------------ ML Kit
 
     private fun translateOffline(
+        context: Context,
         texts: List<String>,
         source: String,
         target: String,
@@ -70,20 +75,9 @@ object Translator {
             .build()
         val client = Translation.getClient(options)
         try {
-            onProgress("Đang chuẩn bị model dịch offline…", -1f)
-            try {
-                // Lần đầu cần mạng để tải model (~30 MB); đã có thì qua ngay.
-                Tasks.await(
-                    client.downloadModelIfNeeded(DownloadConditions.Builder().build()),
-                    5, TimeUnit.MINUTES,
-                )
-            } catch (e: Exception) {
-                throw TranslateException(
-                    "Chưa tải được model dịch offline (cần Internet lần đầu, " +
-                        "khoảng 30 MB). Hãy nối mạng rồi bấm Dịch lại. " +
-                        "Chi tiết: ${e.message ?: e.javaClass.simpleName}",
-                )
-            }
+            // Đã có model thì qua ngay; chưa có thì tải với vòng chờ
+            // kiểm tra trạng thái (không timeout cứng giết giữa chừng).
+            OfflineTranslateModel.ensureDownloaded(context, isCancelled, onProgress)
             val result = ArrayList<String>(texts.size)
             for ((index, text) in texts.withIndex()) {
                 if (isCancelled()) throw MediaDecoder.CancelledException()
@@ -259,6 +253,137 @@ object Translator {
                 "Máy chủ Gemini đang lỗi ($code). Hãy thử lại sau ít phút." + suffix
             else ->
                 "Gemini trả lỗi $code${if (detail.isNotBlank()) ": $detail" else ""}." + suffix
+        }
+    }
+}
+
+/**
+ * Quản lý model dịch offline ML Kit (cặp tiếng Việt <-> English) bằng
+ * RemoteModelManager chính thức: kiểm tra đã tải, tải trước, xóa.
+ * Tải model do Google Play services thực hiện ngầm; app chờ bằng vòng
+ * kiểm tra isModelDownloaded mỗi vài giây tối đa ~15 phút, hủy được
+ * (hủy chỉ ngừng chờ, Play services có thể vẫn tải ngầm tiếp).
+ */
+object OfflineTranslateModel {
+
+    data class Status(val viDownloaded: Boolean, val enDownloaded: Boolean) {
+        val ready: Boolean get() = viDownloaded && enDownloaded
+    }
+
+    private const val MAX_WAIT_MS = 15 * 60 * 1000L
+    private const val POLL_MS = 3_000L
+
+    private fun model(lang: String): TranslateRemoteModel =
+        TranslateRemoteModel.Builder(
+            if (lang == "vi") TranslateLanguage.VIETNAMESE
+            else TranslateLanguage.ENGLISH,
+        ).build()
+
+    /** Chạy ngoài UI thread. */
+    fun status(): Status {
+        val manager = RemoteModelManager.getInstance()
+        fun downloaded(lang: String): Boolean = try {
+            Tasks.await(manager.isModelDownloaded(model(lang)), 30, TimeUnit.SECONDS)
+        } catch (_: Exception) {
+            false
+        }
+        return Status(downloaded("vi"), downloaded("en"))
+    }
+
+    /**
+     * Bảo đảm đủ model vi + en. Đã đủ thì trả ngay. Chưa đủ: kiểm tra mạng,
+     * bắt đầu tải phần thiếu rồi chờ theo vòng kiểm tra trạng thái.
+     */
+    fun ensureDownloaded(
+        context: Context,
+        isCancelled: () -> Boolean,
+        onProgress: (String, Float) -> Unit,
+    ) {
+        val initial = status()
+        if (initial.ready) return
+        ensureNetwork(context)
+        val manager = RemoteModelManager.getInstance()
+        val conditions = DownloadConditions.Builder().apply {
+            if (AppSettings.linkWifiOnly(context)) requireWifi()
+        }.build()
+        val missing = buildList {
+            if (!initial.viDownloaded) add("vi" to "tiếng Việt")
+            if (!initial.enDownloaded) add("en" to "English")
+        }
+        val tasks = missing.map { (lang, _) -> manager.download(model(lang), conditions) }
+        val startedAt = System.currentTimeMillis()
+        while (true) {
+            if (isCancelled()) throw MediaDecoder.CancelledException()
+            val failed = tasks.firstOrNull { it.isComplete && !it.isSuccessful }
+            if (failed != null) {
+                val detail = failed.exception?.message
+                    ?: failed.exception?.javaClass?.simpleName
+                throw Translator.TranslateException(
+                    TranslateModelLogic.errorMessage(
+                        TranslateModelLogic.classifyError(detail), detail,
+                    ),
+                )
+            }
+            val now = status()
+            if (now.ready) {
+                onProgress("Đã tải xong model dịch offline.", -1f)
+                return
+            }
+            val elapsedMs = System.currentTimeMillis() - startedAt
+            if (elapsedMs > MAX_WAIT_MS) {
+                throw Translator.TranslateException(
+                    TranslateModelLogic.errorMessage(
+                        TranslateModelLogic.ErrorKind.TOO_LONG, null,
+                    ),
+                )
+            }
+            val waiting = buildList {
+                if (!now.viDownloaded) add("tiếng Việt")
+                if (!now.enDownloaded) add("English")
+            }.joinToString(" + ")
+            onProgress(
+                "Đang tải model dịch offline ($waiting, khoảng 30 MB mỗi ngôn ngữ, " +
+                    "Google Play services tải ngầm)… đã chờ " +
+                    TranslateModelLogic.elapsedLabel(elapsedMs / 1000) +
+                    ". Giữ mạng/Wi-Fi và chờ thêm, hoặc bấm Hủy.",
+                -1f,
+            )
+            Thread.sleep(POLL_MS)
+        }
+    }
+
+    /** Xóa model vi + en khỏi máy. Chạy ngoài UI thread. */
+    fun delete() {
+        val manager = RemoteModelManager.getInstance()
+        for (lang in listOf("vi", "en")) {
+            Tasks.await(manager.deleteDownloadedModel(model(lang)), 60, TimeUnit.SECONDS)
+        }
+    }
+
+    private fun ensureNetwork(context: Context) {
+        val manager = context.getSystemService(ConnectivityManager::class.java)
+        val network = manager?.activeNetwork
+        val capabilities = network?.let { manager.getNetworkCapabilities(it) }
+        val hasInternet = capabilities?.hasCapability(
+            NetworkCapabilities.NET_CAPABILITY_INTERNET,
+        ) == true
+        if (!hasInternet) {
+            throw Translator.TranslateException(
+                TranslateModelLogic.errorMessage(
+                    TranslateModelLogic.ErrorKind.NO_NETWORK, null,
+                ),
+            )
+        }
+        if (AppSettings.linkWifiOnly(context)) {
+            val onWifi = capabilities?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true ||
+                capabilities?.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) == true
+            if (!onWifi) {
+                throw Translator.TranslateException(
+                    "Cài đặt đang bật “Chỉ tải khi có Wi-Fi” nhưng máy chưa kết nối " +
+                        "Wi-Fi nên chưa tải model dịch offline. Hãy nối Wi-Fi hoặc " +
+                        "tắt tùy chọn này trong Cài đặt.",
+                )
+            }
         }
     }
 }

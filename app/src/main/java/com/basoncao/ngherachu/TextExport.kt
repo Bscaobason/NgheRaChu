@@ -29,17 +29,29 @@ object TextExport {
         return String.format(Locale.US, "%02d:%02d:%02d,%03d", h, m, s, ms)
     }
 
-    /** Văn bản thuần kèm mốc thời gian từng đoạn. */
-    fun toTxt(transcript: Transcript): String {
+    /**
+     * Nội dung các đoạn (kèm bản dịch "→ ..." nếu có), có hoặc không có
+     * mốc [mm:ss] ở đầu đoạn. Dùng cho hiển thị và Sao chép.
+     */
+    fun toPlainText(transcript: Transcript, showTimestamps: Boolean): String =
+        transcript.segments.joinToString("\n\n") { segment ->
+            val head = if (showTimestamps) {
+                "[${formatClock(segment.startSec)}] ${segment.text}"
+            } else {
+                segment.text
+            }
+            val translated = segment.translatedText?.takeIf { it.isNotBlank() }
+            if (translated == null) head else head + "\n→ " + translated
+        }
+
+    /** Văn bản thuần xuất TXT/chia sẻ; mốc thời gian theo [showTimestamps]. */
+    fun toTxt(transcript: Transcript, showTimestamps: Boolean = true): String {
         val sb = StringBuilder()
         sb.append(transcript.title).append('\n')
         sb.append("Ngôn ngữ: ").append(transcript.langLabel)
             .append(" · Thời lượng: ").append(formatClock(transcript.durationSec))
             .append("\n\n")
-        for (segment in transcript.segments) {
-            sb.append('[').append(formatClock(segment.startSec)).append("] ")
-                .append(segment.text).append('\n')
-        }
+        sb.append(toPlainText(transcript, showTimestamps))
         return sb.toString().trimEnd() + "\n"
     }
 
@@ -94,6 +106,43 @@ object TextExport {
             sb.append(text).append("\n\n")
         }
         return sb.toString()
+    }
+
+    /** Một cue phụ đề mềm: khoảng thời gian + nội dung (có thể 2 dòng). */
+    data class SubtitleCue(val startSec: Double, val endSec: Double, val text: String)
+
+    /**
+     * Cue phụ đề mềm theo [mode]: bản dịch / song ngữ / gốc.
+     * Đoạn chưa dịch thì giữ bản gốc. End luôn > start, cue không chồng nhau
+     * (cắt end ở đầu cue sau nếu cần).
+     */
+    fun subtitleCues(transcript: Transcript, mode: SubtitleMode): List<SubtitleCue> {
+        if (mode == SubtitleMode.NONE) return emptyList()
+        val cues = mutableListOf<SubtitleCue>()
+        for (segment in transcript.segments) {
+            val translated = segment.translatedText?.takeIf { it.isNotBlank() }
+            val text = when (mode) {
+                SubtitleMode.TRANSLATED -> translated ?: segment.text
+                SubtitleMode.BILINGUAL ->
+                    if (translated == null) segment.text
+                    else segment.text + "\n" + translated
+                SubtitleMode.ORIGINAL -> segment.text
+                SubtitleMode.NONE -> ""
+            }.trim()
+            if (text.isEmpty()) continue
+            val start = segment.startSec.coerceAtLeast(0.0)
+            val end = maxOf(segment.endSec, start + 0.4)
+            cues += SubtitleCue(start, end, text)
+        }
+        cues.sortBy { it.startSec }
+        return cues.mapIndexed { index, cue ->
+            val nextStart = cues.getOrNull(index + 1)?.startSec
+            if (nextStart != null && cue.endSec > nextStart && nextStart > cue.startSec) {
+                cue.copy(endSec = nextStart)
+            } else {
+                cue
+            }
+        }
     }
 
     /** Tên file xuất an toàn từ tiêu đề. */

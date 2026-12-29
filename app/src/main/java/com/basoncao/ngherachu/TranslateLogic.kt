@@ -142,3 +142,59 @@ object TranslateLogic {
         return (estimated / slotSec).toFloat().coerceIn(0.7f, 1.6f)
     }
 }
+
+/** Logic thuần cho trạng thái/lỗi model dịch offline ML Kit (có unit test). */
+object TranslateModelLogic {
+
+    enum class ErrorKind { NO_NETWORK, PLAY_SERVICES, TOO_LONG, OTHER }
+
+    fun statusText(viDownloaded: Boolean, enDownloaded: Boolean): String {
+        fun mark(ok: Boolean) = if (ok) "đã tải ✓" else "chưa tải"
+        val head = if (viDownloaded && enDownloaded) {
+            "Model dịch offline đã sẵn sàng, dịch không cần mạng."
+        } else {
+            "Model dịch offline chưa đủ (cần tải lần đầu, khoảng 30 MB mỗi ngôn ngữ)."
+        }
+        return "$head\nTiếng Việt: ${mark(viDownloaded)} · English: ${mark(enDownloaded)}"
+    }
+
+    fun classifyError(message: String?): ErrorKind {
+        val m = message.orEmpty().lowercase()
+        return when {
+            "timed out" in m || "timeout" in m -> ErrorKind.TOO_LONG
+            "play services" in m || "google play" in m || "gms" in m ||
+                "service_missing" in m || "service_invalid" in m ||
+                "service_disabled" in m || "service_updating" in m ->
+                ErrorKind.PLAY_SERVICES
+            "network" in m || "internet" in m || "connection" in m ||
+                "unable to resolve" in m || "offline" in m -> ErrorKind.NO_NETWORK
+            else -> ErrorKind.OTHER
+        }
+    }
+
+    fun errorMessage(kind: ErrorKind, detail: String?): String {
+        val tail = " Anh có thể thử lại khi có Wi-Fi, hoặc chuyển cách dịch " +
+            "sang Gemini trong Cài đặt → Dịch & lồng tiếng."
+        val extra = if (detail.isNullOrBlank()) "" else " Chi tiết: $detail"
+        return when (kind) {
+            ErrorKind.NO_NETWORK ->
+                "Không tải được model dịch offline vì máy chưa vào được Internet." + tail + extra
+            ErrorKind.PLAY_SERVICES ->
+                "Google Play services trên máy chưa sẵn sàng để tải model dịch " +
+                    "(có thể đang cập nhật hoặc bị tắt). Hãy mở Play Store cập nhật " +
+                    "Google Play services rồi thử lại." + tail + extra
+            ErrorKind.TOO_LONG ->
+                "Tải model dịch offline quá lâu (mạng chậm hoặc Google Play " +
+                    "services tải ngầm bị trì hoãn). Model có thể vẫn đang tải " +
+                    "ngầm; chờ vài phút rồi kiểm tra trạng thái trong Cài đặt." + tail + extra
+            ErrorKind.OTHER ->
+                "Chưa tải được model dịch offline." + tail + extra
+        }
+    }
+
+    /** mm:ss cho thời gian đã chờ tải. */
+    fun elapsedLabel(elapsedSec: Long): String {
+        val s = elapsedSec.coerceAtLeast(0)
+        return "%d:%02d".format(s / 60, s % 60)
+    }
+}

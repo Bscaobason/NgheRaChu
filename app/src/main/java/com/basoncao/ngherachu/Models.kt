@@ -12,6 +12,83 @@ enum class LangChoice(val code: String, val label: String) {
     }
 }
 
+/** Chất lượng video khi lồng tiếng từ link (file local giữ nguyên). */
+enum class DubVideoQuality(val maxHeight: Int, val label: String) {
+    P360(360, "360p"),
+    P480(480, "480p"),
+    P720(720, "720p"),
+    P1080(1080, "1080p"),
+    MAX(0, "Cao nhất");
+
+    companion object {
+        fun fromMaxHeight(value: Int): DubVideoQuality =
+            entries.firstOrNull { it.maxHeight == value } ?: P720
+    }
+}
+
+/** Phụ đề mềm ghép vào video lồng tiếng (tắt/bật được, không hardsub). */
+enum class SubtitleMode(val code: String, val label: String) {
+    NONE("none", "Không ghép"),
+    TRANSLATED("translated", "Phụ đề bản dịch"),
+    BILINGUAL("bilingual", "Phụ đề song ngữ"),
+    ORIGINAL("original", "Phụ đề gốc");
+
+    companion object {
+        fun fromCode(code: String?): SubtitleMode =
+            entries.firstOrNull { it.code == code } ?: TRANSLATED
+    }
+}
+
+/** Âm thanh trong video xuất ra. */
+enum class AudioMode(val code: String, val label: String) {
+    DUBBED("dubbed", "Lồng tiếng"),
+    ORIGINAL("original", "Tiếng gốc"),
+    BOTH("both", "Cả hai track");
+
+    /** Có đọc bản dịch bằng TTS không. */
+    val needsDubbed: Boolean get() = this != ORIGINAL
+
+    /** Có cần track tiếng gốc riêng (không tính ducking nền) không. */
+    val needsOriginalTrack: Boolean get() = this != DUBBED
+
+    /** Nhãn nút tạo video theo chế độ. */
+    val buttonLabel: String
+        get() = when (this) {
+            DUBBED -> "Tạo video lồng tiếng"
+            ORIGINAL -> "Tạo video phụ đề"
+            BOTH -> "Tạo video 2 track tiếng"
+        }
+
+    /** Hậu tố tên file xuất ra. */
+    val fileSuffix: String
+        get() = when (this) {
+            DUBBED -> "-long-tieng"
+            ORIGINAL -> "-phu-de"
+            BOTH -> "-hai-tieng"
+        }
+
+    /** Cụm mô tả trong thông báo xong. */
+    val doneLabel: String
+        get() = when (this) {
+            DUBBED -> "video lồng tiếng"
+            ORIGINAL -> "video tiếng gốc"
+            BOTH -> "video 2 track tiếng (lồng tiếng mặc định, tiếng gốc chọn thêm)"
+        }
+
+    /**
+     * Có bắt buộc bản dịch trước khi tạo video không: lồng tiếng luôn cần;
+     * tiếng gốc chỉ cần khi phụ đề ghép là bản dịch/song ngữ.
+     */
+    fun needsTranslation(subtitleMode: SubtitleMode): Boolean =
+        needsDubbed || subtitleMode == SubtitleMode.TRANSLATED ||
+            subtitleMode == SubtitleMode.BILINGUAL
+
+    companion object {
+        fun fromCode(code: String?): AudioMode =
+            entries.firstOrNull { it.code == code } ?: DUBBED
+    }
+}
+
 /** Một đoạn văn bản kèm mốc thời gian (giây, tính từ đầu file/bản ghi). */
 data class Segment(
     val startSec: Double,
@@ -27,6 +104,14 @@ data class Word(
     val endSec: Double,
     val join: Boolean = false,
 )
+
+/**
+ * Chuỗi đọc từ JSON lịch sử: JSONObject.NULL qua optString thành chữ
+ * "null" chứ không phải null thật, nên phải lọc cả trường hợp đó
+ * (nếu không, bản ghi trực tiếp cũng bị coi là có link gốc "null").
+ */
+internal fun cleanStoredNullable(value: String?): String? =
+    value?.trim()?.takeIf { it.isNotEmpty() && it != "null" }
 
 /** Kết quả nhận dạng hoàn chỉnh, cũng là một mục lịch sử. */
 data class Transcript(

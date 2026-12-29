@@ -145,3 +145,51 @@ trên điện thoại của anh Sơn.
   (fallback `videoStreams`), cao nhất ≤720p; AAC encode MediaCodec,
   mux MP4 MediaMuxer copy video track. VP9/AV1 bị từ chối rõ ràng.
   Xuất Downloads/NgheRaChu qua MediaStore (API 29+).
+
+
+## Model tải lần đầu + chất lượng video + phụ đề mềm (1.2.0)
+
+- APK không nhúng model nữa. App tải `vi.tzf.gz`, `en-ru-uk.tzf.gz`,
+  `silero_vad.onnx.gz`, `tinylid.bin.gz` từ
+  `https://huggingface.co/TelegramMessenger/TinyASR/resolve/main/models/`
+  (theo chuyển hướng tới CDN), kiểm dung lượng tối thiểu + gzip, giải nén
+  vào `filesDir/models`. Model đã giải nén từ bản ≤1.1.0 được nhận luôn
+  theo dung lượng tối thiểu, không tải lại. Chưa kiểm chứng trên máy thật:
+  tốc độ/độ ổn định tải từ Hugging Face trên mạng của người dùng.
+- Chất lượng video lồng tiếng: chọn luồng H264 cao nhất không vượt mức
+  cài đặt (360/480/720/1080/Cao nhất); không có mức thấp hơn thì lấy mức
+  thấp nhất còn lại và báo chất lượng thực tế.
+- Phụ đề mềm: MediaMuxer không hỗ trợ track phụ đề nên `Mp4SoftSub.kt`
+  hậu xử lý hộp MP4, thêm track `tx3g` (mov_text) vào `moov` + `mdat` mới
+  ở cuối file, chỉnh `stco`/`co64` khi `moov` nằm trước `mdat`. VLC/MX
+  Player tắt/bật được; trình phát mặc định một số máy/TV có thể bỏ qua.
+  Chưa kiểm chứng trên máy thật/trình phát thật.
+- Âm thanh video (1.2.0): 3 chế độ Lồng tiếng / Tiếng gốc / Cả hai track.
+  MediaMuxer hỗ trợ nhiều audio track; sample các track được ghi xen kẽ
+  theo mốc thời gian tăng dần. Track lồng tiếng ghi trước (mặc định),
+  tiếng gốc thứ hai; đặt `KEY_LANGUAGE` + khóa `title` cho từng track
+  (trình phát có thể bỏ qua tên). Tiếng gốc AAC copy sample không
+  re-encode; codec khác giải mã PCM rồi mã hóa AAC đủ âm lượng qua
+  cùng đường timeline (gain 1.0 thay vì ducking 0.15). Ducking chỉ áp
+  dụng chế độ Lồng tiếng đơn. Hậu xử lý tx3g chạy sau mux nên vẫn đúng
+  khi có 2 audio track. Chưa kiểm chứng chọn track trên máy thật.
+- Giọng đọc (1.2.0): hai nguồn riêng từng ngôn ngữ đích.
+  Giọng hệ thống: `TextToSpeech.voices` lọc theo `locale`, chọn bằng
+  `tts.voice = voice`; tên đã lưu không còn thì fallback `setLanguage`
+  mặc định. Piper ONNX: sherpa-onnx AAR chính thức **v1.13.8**
+  (k2-fsa/sherpa-onnx GitHub Release, 10/09/2026; bản 2.x đổi cách đóng
+  gói espeak nên chưa dùng). CI tải AAR vào `app/libs` (không commit),
+  abiFilters arm64-v8a chỉ đóng gói arm64; APK ước tăng 15–25 MB.
+  API Kotlin theo tài liệu chính thức: `OfflineTtsConfig(model =
+  OfflineTtsModelConfig(vits = OfflineTtsVitsModelConfig(model, tokens,
+  dataDir, lexicon), numThreads, provider))`, `OfflineTts(config)`,
+  `generate(text, sid, speed)` trả `GeneratedAudio(samples, sampleRate)`,
+  `release()`. Gói giọng tải từ
+  `https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-<id>.tar.bz2`
+  (vi_VN-vais1000-medium CC BY 4.0 VAIS-1000; en_US-kristin-medium
+  public domain LibriVox; en_US-john-medium CC0), giải nén tar.bz2
+  bằng commons-compress 1.28.0, chống path traversal, vào
+  `filesDir/piper-voices/`. PCM Piper resample về 22050 Hz vào cùng
+  pipeline lồng tiếng; speed = hệ số tốc độ khớp mốc thời gian.
+  Chưa kiểm chứng trên máy thật: tải/giải nén gói giọng, chất lượng
+  đọc tiếng Việt Vais1000, tốc độ tổng hợp trên Honor Magic V3.

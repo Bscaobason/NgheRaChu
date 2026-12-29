@@ -94,3 +94,42 @@ class TranslateLogicTest {
         assertTrue(translated.contains("World."))
     }
 }
+
+class TranslateModelLogicTest {
+
+    @org.junit.Test
+    fun statusTextStates() {
+        org.junit.Assert.assertTrue(
+            TranslateModelLogic.statusText(true, true).contains("đã sẵn sàng"),
+        )
+        val partial = TranslateModelLogic.statusText(true, false)
+        org.junit.Assert.assertTrue(partial.contains("Tiếng Việt: đã tải"))
+        org.junit.Assert.assertTrue(partial.contains("English: chưa tải"))
+    }
+
+    @org.junit.Test
+    fun classifyErrors() {
+        org.junit.Assert.assertEquals(
+            TranslateModelLogic.ErrorKind.TOO_LONG,
+            TranslateModelLogic.classifyError("Timed out waiting for Task"),
+        )
+        org.junit.Assert.assertEquals(
+            TranslateModelLogic.ErrorKind.PLAY_SERVICES,
+            TranslateModelLogic.classifyError("Google Play services not available"),
+        )
+        org.junit.Assert.assertEquals(
+            TranslateModelLogic.ErrorKind.NO_NETWORK,
+            TranslateModelLogic.classifyError("Network error"),
+        )
+        org.junit.Assert.assertEquals(
+            TranslateModelLogic.ErrorKind.OTHER,
+            TranslateModelLogic.classifyError(null),
+        )
+    }
+
+    @org.junit.Test
+    fun elapsedLabelFormat() {
+        org.junit.Assert.assertEquals("0:05", TranslateModelLogic.elapsedLabel(5))
+        org.junit.Assert.assertEquals("12:34", TranslateModelLogic.elapsedLabel(754))
+    }
+}

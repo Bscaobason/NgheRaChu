@@ -34,9 +34,12 @@ object NativeEngine {
         fun forLang(langCode: String): File = if (langCode == "en") en else vi
     }
 
-    /** Chuẩn bị model (giải nén lần đầu) rồi trả về đường dẫn. Gọi ngoài UI thread. */
-    fun prepareModels(context: Context, onStage: (String) -> Unit = {}): ModelFiles {
-        return ModelInstaller.ensureInstalled(context, onStage)
+    /**
+     * Kiểm model đã tải đủ cho [choice] rồi trả đường dẫn. Thiếu model thì
+     * ném ModelInstaller.ModelMissingException để giao diện dẫn tải trước.
+     */
+    fun prepareModels(context: Context, choice: LangChoice): ModelFiles {
+        return ModelInstaller.ensureReady(context, choice)
     }
 
     @Synchronized

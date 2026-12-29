@@ -52,6 +52,32 @@ class TextExportTest {
         assertTrue(txt.contains("[00:00] Xin chào quý đồng nghiệp."))
         assertTrue(txt.contains("[01:05] Ngắn."))
         assertTrue(txt.contains("Tiếng Việt"))
+        val explicit = TextExport.toTxt(sampleTranscript(), showTimestamps = true)
+        assertEquals(txt, explicit)
+    }
+
+    @Test
+    fun txtWithoutTimestamps() {
+        val txt = TextExport.toTxt(sampleTranscript(), showTimestamps = false)
+        assertTrue(txt.contains("Xin chào quý đồng nghiệp."))
+        assertTrue(txt.contains("Ngắn."))
+        assertTrue(!txt.contains("[00:00]"))
+        assertTrue(!txt.contains("[01:05]"))
+        assertTrue(!txt.contains("[1:02:05]"))
+    }
+
+    @Test
+    fun plainTextTimestampsToggleKeepsTranslation() {
+        val transcript = sampleTranscript().copy(
+            segments = listOf(
+                Segment(65.4, 70.0, "Xin chào.", translatedText = "Hello."),
+                Segment(72.0, 75.0, "Tạm biệt."),
+            ),
+        )
+        val withTimes = TextExport.toPlainText(transcript, showTimestamps = true)
+        assertEquals("[01:05] Xin chào.\n→ Hello.\n\n[01:12] Tạm biệt.", withTimes)
+        val withoutTimes = TextExport.toPlainText(transcript, showTimestamps = false)
+        assertEquals("Xin chào.\n→ Hello.\n\nTạm biệt.", withoutTimes)
     }
 
     @Test

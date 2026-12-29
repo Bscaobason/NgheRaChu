@@ -94,7 +94,7 @@ class TranscriptStore(context: Context) {
                 startSec = item.optDouble("s", 0.0),
                 endSec = item.optDouble("e", 0.0),
                 text = item.optString("t"),
-                translatedText = item.optString("tt").takeIf { it.isNotBlank() },
+                translatedText = cleanStoredNullable(item.optString("tt")),
             )
         }
         return Transcript(
@@ -105,9 +105,9 @@ class TranscriptStore(context: Context) {
             sourceType = obj.optString("source", "file"),
             durationSec = obj.optDouble("duration", 0.0),
             segments = segments,
-            sourceUrl = obj.optString("sourceUrl").takeIf { it.isNotBlank() },
-            sourceUri = obj.optString("sourceUri").takeIf { it.isNotBlank() },
-            translatedLangCode = obj.optString("translatedLang").takeIf { it.isNotBlank() },
+            sourceUrl = cleanStoredNullable(obj.optString("sourceUrl")),
+            sourceUri = cleanStoredNullable(obj.optString("sourceUri")),
+            translatedLangCode = cleanStoredNullable(obj.optString("translatedLang")),
         )
     }
 }

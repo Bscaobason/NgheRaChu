@@ -25,8 +25,8 @@ android {
         applicationId = "com.basoncao.ngherachu"
         minSdk = 26
         targetSdk = 35
-        versionCode = 2
-        versionName = "1.1.0"
+        versionCode = 3
+        versionName = "1.2.0"
 
         // Chỉ arm64-v8a: thư viện TinyASR build cho aarch64-linux-android.
         ndk {
@@ -83,13 +83,9 @@ android {
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
         }
-        // Model .gz đã nén sẵn, không nén lại trong APK.
         jniLibs {
             useLegacyPackaging = false
         }
-    }
-    androidResources {
-        noCompress += "gzipdata"
     }
 }
 
@@ -114,6 +110,16 @@ dependencies {
     // Dịch offline trên máy (model tải lần đầu khi dùng, ~30 MB/ngôn ngữ).
     // Kiểm chứng 29/12/2026: bản ổn định 17.0.3 theo tài liệu ML Kit.
     implementation("com.google.mlkit:translate:17.0.3")
+    // Giọng Piper ONNX chạy offline qua sherpa-onnx (Apache-2.0).
+    // AAR chính thức k2-fsa/sherpa-onnx v1.13.8 (10/09/2026, kiểm chứng
+    // 29/12/2026) không có trên Maven Central: CI tải từ GitHub Release
+    // vào app/libs trước khi build (xem .github/workflows/build.yml).
+    // AAR chứa nhiều ABI nhưng abiFilters arm64-v8a ở trên chỉ đóng gói
+    // arm64: APK dự kiến tăng khoảng 15-25 MB so với bản không Piper.
+    implementation(files("libs/sherpa-onnx-1.13.8.aar"))
+    // Giải nén gói giọng Piper .tar.bz2 trong app (Apache-2.0,
+    // bản ổn định 1.28.0 kiểm chứng 29/12/2026).
+    implementation("org.apache.commons:commons-compress:1.28.0")
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs_nio:2.1.5")
     testImplementation("junit:junit:4.13.2")
 }

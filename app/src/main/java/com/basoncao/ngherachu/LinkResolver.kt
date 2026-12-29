@@ -37,6 +37,7 @@ data class LinkPreview(
     val serviceLabel: String,
     val formatLabel: String,        // ví dụ "m4a · 128 kbps" hoặc "file trực tiếp"
     val sizeBytes: Long = -1,
+    val videoHeight: Int = 0,       // chiều cao luồng hình (lồng tiếng), 0 = chưa rõ
 )
 
 /** Logic phân loại link thuần, có unit test. */
@@ -111,6 +112,28 @@ object LinkLogic {
         } catch (_: Exception) {
             raw
         }
+    }
+
+    /**
+     * Chọn luồng hình theo chất lượng: cao nhất không vượt [maxHeight]
+     * (0 = Cao nhất). Không có luồng nào thấp hơn mức chọn thì lấy luồng
+     * thấp nhất còn lại để vẫn lồng tiếng được (báo chất lượng thực tế).
+     * Trả chỉ số trong [heights], -1 nếu danh sách trống.
+     */
+    fun pickBestHeightIndex(heights: List<Int>, maxHeight: Int): Int {
+        if (heights.isEmpty()) return -1
+        if (maxHeight <= 0) {
+            return heights.indices.maxByOrNull { heights[it] } ?: -1
+        }
+        val within = heights.indices.filter { heights[it] in 1..maxHeight }
+        if (within.isNotEmpty()) {
+            return within.maxByOrNull { heights[it] } ?: -1
+        }
+        val above = heights.indices.filter { heights[it] > maxHeight }
+        if (above.isNotEmpty()) {
+            return above.minByOrNull { heights[it] } ?: -1
+        }
+        return 0
     }
 
     fun serviceLabel(url: String): String {
@@ -313,12 +336,16 @@ object LinkResolver {
     }
 
     /**
-     * Lấy luồng hình để lồng tiếng: ưu tiên video-only H264 (MPEG_4)
-     * cao nhất không quá 720p để mux MP4 không cần nén lại; không có thì
-     * dùng luồng progressive (có cả tiếng) cao nhất không quá 720p.
+     * Lấy luồng hình để lồng tiếng theo chất lượng [quality]: ưu tiên
+     * video-only H264 (MPEG_4) cao nhất không vượt mức chọn để mux MP4
+     * không cần nén lại; không có thì dùng luồng progressive (có cả tiếng).
      * Chạy ngoài UI thread.
      */
-    fun resolveVideoStream(context: Context, sourceUrl: String): LinkPreview {
+    fun resolveVideoStream(
+        context: Context,
+        sourceUrl: String,
+        quality: DubVideoQuality = DubVideoQuality.P720,
+    ): LinkPreview {
         ensureNetworkAllowed(context)
         ensureExtractor()
         val info = try {
@@ -345,10 +372,10 @@ object LinkResolver {
                 stream.deliveryMethod == DeliveryMethod.PROGRESSIVE_HTTP &&
                 stream.format == MediaFormat.MPEG_4
         }
-        fun pickHeight(height: Int): Int =
-            if (height in 1..720) height else if (height > 720) -height else 0
-        val chosenOnly = videoOnly.maxByOrNull { pickHeight(it.height) }
-        val chosen = chosenOnly ?: progressive.maxByOrNull { pickHeight(it.height) }
+        fun pick(streams: List<org.schabi.newpipe.extractor.stream.VideoStream>) =
+            LinkLogic.pickBestHeightIndex(streams.map { it.height }, quality.maxHeight)
+                .takeIf { it >= 0 }?.let { streams[it] }
+        val chosen = pick(videoOnly) ?: pick(progressive)
             ?: throw LinkException(
                 "Không tìm thấy luồng hình H264 tải được để lồng tiếng. " +
                     "Video có thể chỉ có định dạng VP9/AV1, bị giới hạn, hoặc " +
@@ -365,6 +392,7 @@ object LinkResolver {
             fileExtension = "mp4",
             serviceLabel = LinkLogic.serviceLabel(sourceUrl),
             formatLabel = "video H264" + if (height > 0) " ${height}p" else "",
+            videoHeight = height,
         )
     }
 

@@ -2,12 +2,15 @@
 
 App Android chuyển **video và audio tiếng Anh / tiếng Việt thành văn bản**,
 chạy trên máy bằng [TinyASR](https://github.com/dkaraush/tinyasr)
-của Telegram. Model Anh–Việt **nhúng sẵn trong APK**: cài xong nhận dạng
-offline ngay, âm thanh và văn bản không rời khỏi điện thoại. Mạng chỉ dùng
-khi dán link để tải nội dung, hoặc kiểm tra/tải bản cập nhật.
+của Telegram. Từ bản 1.2.0 model Anh–Việt **không nhúng trong APK** để app
+nhẹ: lần đầu người dùng chọn tải model tiếng Việt / English / cả hai
+(khoảng 37/33 MB, VAD + nhận diện ngôn ngữ tự kèm), tải xong nhận dạng
+offline, âm thanh và văn bản không rời khỏi điện thoại. Cập nhật từ bản
+cũ thì model đã có sẵn trên máy được dùng luôn, không tải lại. Mạng còn
+dùng khi dán link để tải nội dung, hoặc kiểm tra/tải bản cập nhật.
 Mã nguồn: https://github.com/Bscaobason/NgheRaChu
 
-## Tính năng (bản 1.1.0)
+## Tính năng (bản 1.2.0)
 
 - **Chọn file** video/audio từ máy (MP4, MKV, MOV, WebM, MP3, M4A, AAC,
   OGG, Opus, WAV, FLAC… tùy bộ giải mã của máy), hoặc **chia sẻ file** từ
@@ -17,18 +20,50 @@ Mã nguồn: https://github.com/Bscaobason/NgheRaChu
   Tiếng Việt | English.
 - **Ghi trực tiếp** bằng micro, chữ hiện dần trong lúc nói, dừng thì lưu
   vào lịch sử.
-- **Kết quả** có mốc thời gian từng đoạn; sao chép, chia sẻ, xuất **TXT**
-  và phụ đề **SRT**.
+- **Kết quả** có mốc thời gian từng đoạn, bật/tắt ngay trên thẻ kết quả
+  (đồng bộ với Cài đặt); tắt thì sao chép, chia sẻ, xuất **TXT** cũng
+  không mốc, xuất phụ đề **SRT** luôn giữ mốc theo chuẩn phụ đề.
+  Nội dung dài có **con trỏ kéo nhanh** cạnh phải: kéo để nhảy nhanh,
+  bong bóng hiện mốc thời gian + phần trăm, thả tay tự mờ.
 - **Dịch Anh ↔ Việt** từng đoạn, chuyển đổi trong Cài đặt:
   **Offline ML Kit** (dịch trên máy, lần đầu cần mạng tải model khoảng
   30 MB) hoặc **Gemini** bằng API key riêng (key lưu mã hóa Android
   Keystore; văn bản đoạn được gửi lên Google để dịch, dịch hay hơn và
   hiểu thuật ngữ). Xuất **SRT bản dịch** và **SRT song ngữ**.
-- **Tạo video lồng tiếng**: từ kết quả link YouTube hoặc file video,
-  app tải luồng hình H264 khoảng 720p, đọc bản dịch bằng giọng TTS của
-  máy (tự chỉnh tốc độ theo từng đoạn), ghép tiếng vào video không nén
-  lại hình, xuất **MP4 + SRT song ngữ** vào `Downloads/NgheRaChu`.
-  Chọn giữ tiếng gốc nhỏ ở nền (khoảng 15%) hoặc thay hẳn trong Cài đặt.
+- **Tạo video**: từ kết quả link YouTube hoặc file video, app tải luồng
+  hình H264 theo **chất lượng chọn trong Cài đặt
+  (360p/480p/720p/1080p/Cao nhất**, mặc định 720p; file local giữ nguyên),
+  ghép tiếng vào video không nén lại hình, xuất **MP4 + SRT song ngữ**
+  vào `Downloads/NgheRaChu`. **Âm thanh chọn trong Cài đặt → Dịch &
+  lồng tiếng**: **Lồng tiếng** (đọc bản dịch bằng giọng đã chọn, tự
+  chỉnh tốc độ theo từng đoạn; chọn giữ tiếng gốc nhỏ ở nền khoảng 15%
+  hoặc thay hẳn), **Tiếng gốc** (giữ nguyên tiếng gốc, không TTS, chỉ
+  ghép phụ đề — nút đổi thành “Tạo video phụ đề”), hoặc **Cả hai track**
+  (MP4 chứa track lồng tiếng mặc định + track tiếng gốc thứ hai, chọn
+  được khi xem trong VLC/MX Player; một số trình phát mặc định chỉ phát
+  track đầu tiên). Tiếng gốc AAC được copy nguyên trạng, codec khác
+  được chuyển sang AAC.
+- **Giọng đọc** chọn riêng cho tiếng Việt đích và English đích trong
+  Cài đặt → Dịch & lồng tiếng → Giọng đọc, có nút nghe thử:
+  **Giọng hệ thống** (liệt kê giọng TTS của máy, nam/nữ, offline/cần
+  mạng; giọng đã chọn biến mất thì dùng mặc định) hoặc **Piper ONNX**
+  (giọng AI offline qua sherpa-onnx v1.13.8, tải một lần khoảng
+  67 MB/giọng, có tiến độ/hủy/xóa, tôn trọng tùy chọn chỉ tải Wi-Fi).
+  Giọng Piper: tiếng Việt **Vais1000** nữ miền Bắc (dữ liệu VAIS-1000,
+  CC BY 4.0), English **Kristin** nữ Mỹ (LibriVox, public domain) và
+  **John** nam Mỹ (CC0). Tốc độ đọc tự khớp mốc thời gian từng đoạn.
+  Mục **Giọng Piper của anh** cho nhập thêm giọng Piper riêng: chọn cặp
+  file `.onnx` + `.onnx.json` trên máy (đặt tên hiển thị, trùng tên hỏi
+  ghi đè/đổi tên), hoặc dán link thư mục/file Google Drive công khai để
+  app liệt kê các cặp giọng và tải từng giọng (tiến độ/hủy, tôn trọng
+  chỉ-tải-Wi-Fi). Giọng nhập dùng dữ liệu phát âm dùng chung của giọng
+  chuẩn đã tải; người dùng tự chịu trách nhiệm về quyền sử dụng giọng
+  mình nhập.
+- **Phụ đề mềm (softsub)**: chọn Không ghép / Phụ đề bản dịch / Phụ đề
+  song ngữ / Phụ đề gốc trong Cài đặt. Phụ đề là track chữ `tx3g`
+  tắt/bật được trong video xuất ra, **không hardsub**. VLC và MX Player
+  đọc được; một số trình phát mặc định của máy/TV có thể bỏ qua track
+  phụ đề MP4 — file SRT rời vẫn được xuất kèm.
 - **Dán link video/audio**: YouTube (kể cả Shorts, live đã kết thúc),
   SoundCloud, PeerTube, Bandcamp qua
   [NewPipeExtractor](https://github.com/TeamNewPipe/NewPipeExtractor)
@@ -37,10 +72,13 @@ Mã nguồn: https://github.com/Bscaobason/NgheRaChu
   từ app khác (Share → NgheRaChữ). App hiện tiêu đề/kênh/thời lượng/ảnh bìa
   để kiểm tra trước khi tải. Chưa hỗ trợ Facebook/TikTok/Instagram.
   Chỉ dùng với nội dung anh/chị có quyền sử dụng.
-- **Lịch sử** lưu ngay trên máy: mở lại, xóa từng mục, mở link gốc.
+- **Lịch sử** lưu ngay trên máy: mở lại, xóa từng mục, mở link gốc
+  (chỉ hiện khi bản ghi thật sự có link). Nút **Xóa bản ghi** ngay trên
+  thẻ kết quả để xóa luôn, không cần vào Lịch sử.
 - **Cài đặt đầy đủ**: ngôn ngữ mặc định, chất lượng/beam, hiện mốc thời
-  gian, tự kiểm tra cập nhật, chỉ tải link khi Wi-Fi, giữ/xóa file tạm,
-  quản lý model và lịch sử, quyền micro. Màn **Giới thiệu** ghi rõ nguồn
+  gian, tự kiểm tra cập nhật, chỉ tải khi Wi-Fi (link + model), giữ/xóa
+  file tạm, quản lý model (tải thêm/xóa từng ngôn ngữ) và lịch sử,
+  quyền micro. Màn **Giới thiệu** ghi rõ nguồn
   và giấy phép.
 - **Cập nhật trong app**: kiểm tra GitHub Release mới nhất của
   `Bscaobason/NgheRaChu`, tải APK, kiểm tra dung lượng/chữ ký rồi mở trình
@@ -50,8 +88,10 @@ Mã nguồn: https://github.com/Bscaobason/NgheRaChu
 
 ## Cài đặt
 
-Tải `NgheRaChu-1.1.0.apk` (khoảng 75–85 MB do nhúng hai model) và cài trực
-tiếp. Lần dùng đầu tiên app giải nén model vào bộ nhớ trong, mất vài giây.
+Tải `NgheRaChu-1.2.0.apk` (nhẹ, khoảng 15–25 MB vì không nhúng model) và
+cài trực tiếp. Lần đầu mở app, bấm tải model tiếng Việt / English / cả hai
+ở thẻ “Model nhận dạng” (cần mạng; bật “Chỉ tải khi có Wi-Fi” trong Cài
+đặt nếu muốn tránh dữ liệu di động).
 Các bản sau ký cùng khóa nên cài đè được, không cần gỡ app và không mất
 lịch sử.
 
@@ -76,6 +116,7 @@ lịch sử.
 ## Riêng tư
 
 - Không tài khoản, không máy chủ nhận dạng. Quyền `INTERNET` dùng cho:
+  tải model nhận dạng lần đầu từ Hugging Face `TelegramMessenger/TinyASR`,
   tải nội dung từ link người dùng dán/chia sẻ, kiểm tra/tải bản cập nhật
   từ GitHub Release, tải model dịch ML Kit lần đầu, và — chỉ khi người
   dùng tự chọn dịch Gemini — gửi văn bản đoạn lên Google bằng API key
@@ -93,11 +134,10 @@ Model và thư viện native không nằm trong repo; CI (GitHub Actions,
 
 1. Clone TinyASR upstream đúng commit đã ghim, build `libtinyasr.a` cho
    `aarch64-linux-android` (`scripts/build-native.sh`).
-2. Tải model `vi`, `en-ru-uk`, `silero_vad`, `tinylid` từ Hugging Face
-   `TelegramMessenger/TinyASR` vào assets (`scripts/fetch-models.sh`).
-3. Chạy unit test, build APK release, kiểm chứng APK đủ model + arm64 +
+2. Chạy unit test, build APK release, kiểm chứng APK **không chứa model**
+   (app tải lần đầu từ Hugging Face `TelegramMessenger/TinyASR`), đủ arm64,
    quyền đúng thiết kế + mã nguồn không có endpoint lạ ngoài GitHub cập
-   nhật và endpoint Gemini (`scripts/verify-apk.sh`).
+   nhật, endpoint Gemini và kho model Hugging Face (`scripts/verify-apk.sh`).
 
 Ký bản phát hành để cài đè: đặt GitHub Secrets `ANDROID_KEYSTORE_B64_1` …
 `ANDROID_KEYSTORE_B64_8` (keystore mã hóa base64, chia 8 phần để tránh bị
@@ -113,3 +153,5 @@ Chữ ký C API đã dựa vào và các điểm chưa kiểm chứng: xem
 NgheRaChữ phát hành theo **GPL-3.0-or-later** (xem `LICENSE`, `NOTICE`).
 Theo GPL-3.0; TinyASR và model theo GPL-3.0-or-later; Silero VAD theo MIT;
 NewPipeExtractor theo GPL-3.0.
+
+- Model dịch offline ML Kit (vi ↔ en) quản lý trong Cài đặt → Dịch & lồng tiếng: xem trạng thái, tải trước bằng Wi-Fi, xóa; bấm Dịch khi chưa có model sẽ được dẫn tải ngay.

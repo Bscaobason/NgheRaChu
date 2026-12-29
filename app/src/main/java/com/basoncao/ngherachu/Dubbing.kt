@@ -96,7 +96,7 @@ class DubbingService : Service() {
                     return START_NOT_STICKY
                 }
                 DubManager.cancelRequested.set(false)
-                startForegroundCompat("Đang chuẩn bị lồng tiếng…", -1)
+                startForegroundCompat("Đang chuẩn bị tạo video…", -1)
                 Thread {
                     runDub(transcriptId)
                 }.apply {
@@ -116,21 +116,25 @@ class DubbingService : Service() {
 
     private fun runDub(transcriptId: String) {
         val workDir = File(cacheDir, "dub").apply { mkdirs() }
-        var title = "Video lồng tiếng"
+        var title = "Video"
         fun stage(stageText: String, progress: Float) {
             DubManager.update(DubState.Running(title, stageText, progress))
             updateNotification(stageText, progress)
         }
         try {
             val transcript = TranscriptStore(applicationContext).get(transcriptId)
-                ?: throw IllegalStateException("Không tìm thấy bản ghi để lồng tiếng.")
+                ?: throw IllegalStateException("Không tìm thấy bản ghi để tạo video.")
             title = transcript.title
-            if (!transcript.hasTranslation) {
+            val keepOriginal = AppSettings.dubKeepOriginal(applicationContext)
+            val quality = AppSettings.dubVideoQuality(applicationContext)
+            val subtitleMode = AppSettings.subtitleMode(applicationContext)
+            val audioMode = AppSettings.audioMode(applicationContext)
+            if (audioMode.needsTranslation(subtitleMode) && !transcript.hasTranslation) {
                 throw IllegalStateException(
-                    "Chưa có bản dịch. Hãy bấm “Dịch” trước rồi tạo video lồng tiếng.",
+                    "Chưa có bản dịch. Hãy bấm “Dịch” trước rồi tạo video.",
                 )
             }
-            val keepOriginal = AppSettings.dubKeepOriginal(applicationContext)
+            var actualQualityLabel = "giữ nguyên file gốc"
             val sourceUrl = transcript.sourceUrl
             val sourceUri = transcript.sourceUri
             val videoFile: File
@@ -139,8 +143,13 @@ class DubbingService : Service() {
                 !sourceUrl.isNullOrBlank() -> {
                     stage("Đang lấy luồng hình…", 0.02f)
                     val videoPreview = LinkResolver.resolveVideoStream(
-                        applicationContext, sourceUrl,
+                        applicationContext, sourceUrl, quality,
                     )
+                    actualQualityLabel = if (videoPreview.videoHeight > 0) {
+                        "${videoPreview.videoHeight}p"
+                    } else {
+                        videoPreview.formatLabel
+                    }
                     stage("Đang tải video ${videoPreview.formatLabel}…", 0.05f)
                     videoFile = LinkResolver.downloadToCache(
                         applicationContext,
@@ -150,15 +159,18 @@ class DubbingService : Service() {
                             stage("Đang tải video ${videoPreview.formatLabel}…", 0.05f + p * 0.2f)
                         },
                     )
-                    if (keepOriginal && !DubEngine.hasAudioTrack(videoFile)) {
-                        stage("Đang tải tiếng gốc để giữ nền…", 0.26f)
+                    val needOriginalDownload = !DubEngine.hasAudioTrack(videoFile) &&
+                        (audioMode.needsOriginalTrack ||
+                            (audioMode == AudioMode.DUBBED && keepOriginal))
+                    if (needOriginalDownload) {
+                        stage("Đang tải tiếng gốc…", 0.26f)
                         val audioPreview = LinkResolver.resolve(applicationContext, sourceUrl)
                         originalAudioFile = LinkResolver.downloadToCache(
                             applicationContext,
                             audioPreview.copy(title = transcript.title + "-audio"),
                             isCancelled = { DubManager.cancelRequested.get() },
                             onProgress = { p ->
-                                stage("Đang tải tiếng gốc để giữ nền…", 0.26f + p * 0.09f)
+                                stage("Đang tải tiếng gốc…", 0.26f + p * 0.09f)
                             },
                         )
                     }
@@ -171,21 +183,24 @@ class DubbingService : Service() {
                 }
                 else -> throw IllegalStateException(
                     "Bản ghi này không có video gốc (ghi trực tiếp hoặc lịch sử cũ) " +
-                        "nên chưa lồng tiếng được. Hãy xử lý từ link YouTube hoặc file video.",
+                        "nên chưa tạo video được. Hãy xử lý từ link YouTube hoặc file video.",
                 )
             }
 
-            val output = DubEngine.createDubbedVideo(
+            val dubOutput = DubEngine.createDubbedVideo(
                 context = applicationContext,
                 transcript = transcript,
                 videoFile = videoFile,
                 originalAudioFile = originalAudioFile,
                 keepOriginal = keepOriginal,
+                audioMode = audioMode,
+                subtitleMode = subtitleMode,
                 workDir = workDir,
                 isCancelled = { DubManager.cancelRequested.get() },
                 onProgress = { stageText, progress -> stage(stageText, progress) },
             )
-            val baseName = TextExport.safeFileBaseName(transcript.title) + "-long-tieng"
+            val output = dubOutput.file
+            val baseName = TextExport.safeFileBaseName(transcript.title) + audioMode.fileSuffix
             val savedVideo = DubEngine.saveToDownloads(
                 applicationContext, output, "$baseName.mp4", "video/mp4",
             )
@@ -195,10 +210,19 @@ class DubbingService : Service() {
             DubEngine.saveToDownloads(
                 applicationContext, srtFile, "$baseName.srt", "application/x-subrip",
             )
+            val subtitleNote = when {
+                subtitleMode == SubtitleMode.NONE ->
+                    "không ghép phụ đề vào video"
+                dubOutput.softSubWarning != null ->
+                    "phụ đề mềm chưa ghép được (${dubOutput.softSubWarning})"
+                else ->
+                    "có ${subtitleMode.label.lowercase()} tắt/bật được trong video"
+            }
             DubManager.update(
                 DubState.Done(
-                    "Đã tạo video lồng tiếng: Downloads/NgheRaChu/$savedVideo " +
-                        "(kèm phụ đề song ngữ $baseName.srt).",
+                    "Đã tạo ${audioMode.doneLabel} ($actualQualityLabel, $subtitleNote): " +
+                        "Downloads/NgheRaChu/$savedVideo " +
+                        "(kèm phụ đề song ngữ rời $baseName.srt).",
                 ),
             )
         } catch (e: MediaDecoder.CancelledException) {
@@ -206,7 +230,7 @@ class DubbingService : Service() {
         } catch (e: Exception) {
             DubManager.update(
                 DubState.Error(
-                    e.message ?: "Tạo video lồng tiếng thất bại (${e.javaClass.simpleName}).",
+                    e.message ?: "Tạo video thất bại (${e.javaClass.simpleName}).",
                 ),
             )
         } finally {
@@ -285,7 +309,7 @@ class DubbingService : Service() {
         )
         val builder = Notification.Builder(this, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_btn_speak_now)
-            .setContentTitle("NgheRaChữ đang lồng tiếng")
+            .setContentTitle("NgheRaChữ đang tạo video")
             .setContentText(stage)
             .setContentIntent(openIntent)
             .setOngoing(true)
@@ -308,9 +332,9 @@ class DubbingService : Service() {
         if (manager.getNotificationChannel(CHANNEL_ID) == null) {
             manager.createNotificationChannel(
                 NotificationChannel(
-                    CHANNEL_ID, "Lồng tiếng video",
+                    CHANNEL_ID, "Tạo video",
                     NotificationManager.IMPORTANCE_LOW,
-                ).apply { description = "Tiến độ tạo video lồng tiếng" },
+                ).apply { description = "Tiến độ tạo video" },
             )
         }
     }
@@ -383,16 +407,21 @@ object DubEngine {
         }
     }
 
+    /** Kết quả lồng tiếng: file MP4 + cảnh báo phụ đề mềm nếu có. */
+    data class DubOutput(val file: File, val softSubWarning: String? = null)
+
     fun createDubbedVideo(
         context: Context,
         transcript: Transcript,
         videoFile: File,
         originalAudioFile: File?,
         keepOriginal: Boolean,
+        audioMode: AudioMode = AudioMode.DUBBED,
+        subtitleMode: SubtitleMode = SubtitleMode.TRANSLATED,
         workDir: File,
         isCancelled: () -> Boolean,
         onProgress: (String, Float) -> Unit,
-    ): File {
+    ): DubOutput {
         val videoMime = trackMime(videoFile, "video/")
             ?: throw DubException("Video gốc không có luồng hình để ghép tiếng.")
         if (videoMime != MediaFormat.MIMETYPE_VIDEO_AVC) {
@@ -409,45 +438,120 @@ object DubEngine {
         )
         if (durationSec <= 0) throw DubException("Không xác định được thời lượng video.")
 
-        // 1) Đọc bản dịch từng đoạn bằng TTS của máy.
-        onProgress("Đang đọc bản dịch thành tiếng…", 0.36f)
-        val prepared = synthesizeSegments(
-            context, transcript, targetLang, workDir, isCancelled,
-        ) { done, total ->
-            onProgress(
-                "Đang đọc bản dịch thành tiếng ($done/$total đoạn)…",
-                0.36f + 0.24f * done / total.coerceAtLeast(1),
+        // Nguồn tiếng gốc (file tải riêng hoặc track trong video).
+        val originalSource = originalAudioFile
+            ?: videoFile.takeIf { hasAudioTrack(it) }
+        if (audioMode.needsOriginalTrack && originalSource == null) {
+            throw DubException(
+                "Video gốc không có luồng tiếng nên không giữ tiếng gốc được. " +
+                    "Hãy chọn chế độ Lồng tiếng trong Cài đặt.",
             )
         }
 
-        // 2) Tiếng gốc nền (nếu giữ): giải mã về PCM16 16 kHz ra file tạm.
-        var originalRaw: File? = null
-        if (keepOriginal) {
-            val audioSource = originalAudioFile
-                ?: videoFile.takeIf { hasAudioTrack(it) }
-            if (audioSource != null) {
+        // 1) Track lồng tiếng (nếu cần): TTS từng đoạn -> AAC.
+        // Ducking tiếng gốc nhỏ nền chỉ áp dụng chế độ Lồng tiếng đơn;
+        // chế độ Cả hai track để tiếng lồng sạch, tiếng gốc là track riêng.
+        var dubbedM4a: File? = null
+        if (audioMode.needsDubbed) {
+            onProgress("Đang đọc bản dịch thành tiếng…", 0.36f)
+            val prepared = synthesizeSegments(
+                context, transcript, targetLang, workDir, isCancelled,
+            ) { done, total ->
+                onProgress(
+                    "Đang đọc bản dịch thành tiếng ($done/$total đoạn)…",
+                    0.36f + 0.24f * done / total.coerceAtLeast(1),
+                )
+            }
+            var duckRaw: File? = null
+            if (audioMode == AudioMode.DUBBED && keepOriginal && originalSource != null) {
                 onProgress("Đang chuẩn bị tiếng gốc nền…", 0.62f)
-                originalRaw = decodeOriginalToRaw(
-                    context, audioSource, workDir, isCancelled,
+                duckRaw = decodeOriginalToRaw(
+                    context, originalSource, workDir, isCancelled,
                 ) { p -> onProgress("Đang chuẩn bị tiếng gốc nền…", 0.62f + p * 0.08f) }
+            }
+            onProgress("Đang ghép tiếng vào timeline…", 0.72f)
+            dubbedM4a = File(workDir, "dub-audio.m4a")
+            encodeTimelineToAac(
+                prepared, duckRaw, durationSec, dubbedM4a, isCancelled,
+            ) { p -> onProgress("Đang ghép tiếng vào timeline…", 0.72f + p * 0.13f) }
+        }
+
+        // 2) Track tiếng gốc (nếu cần): AAC thì copy sample nguyên trạng,
+        // codec khác giải mã + mã hóa lại AAC đủ âm lượng.
+        var originalTrackFile: File? = null
+        if (audioMode.needsOriginalTrack) {
+            val source = originalSource!!
+            if (trackMime(source, "audio/") == MediaFormat.MIMETYPE_AUDIO_AAC) {
+                originalTrackFile = source
+            } else {
+                onProgress("Đang chuyển tiếng gốc sang AAC…", 0.8f)
+                val raw = decodeOriginalToRaw(
+                    context, source, workDir, isCancelled,
+                ) { p -> onProgress("Đang chuyển tiếng gốc sang AAC…", 0.8f + p * 0.04f) }
+                val reencoded = File(workDir, "original-audio.m4a")
+                encodeTimelineToAac(
+                    emptyList(), raw, durationSec, reencoded, isCancelled,
+                    originalGain = 1f,
+                ) { p ->
+                    onProgress("Đang chuyển tiếng gốc sang AAC…", 0.84f + p * 0.04f)
+                }
+                originalTrackFile = reencoded
             }
         }
 
-        // 3) Trộn timeline + mã hóa AAC ra file m4a tạm.
-        onProgress("Đang ghép tiếng vào timeline…", 0.72f)
-        val audioM4a = File(workDir, "dub-audio.m4a")
-        encodeTimelineToAac(
-            prepared, originalRaw, durationSec, audioM4a, isCancelled,
-        ) { p -> onProgress("Đang ghép tiếng vào timeline…", 0.72f + p * 0.16f) }
-
-        // 4) Mux hình gốc (copy, không nén lại) + tiếng lồng vào MP4.
+        // 3) Mux hình gốc (copy, không nén lại) + các track tiếng vào MP4.
+        // Thứ tự: lồng tiếng trước (mặc định khi mở), tiếng gốc thứ hai.
         onProgress("Đang đóng gói MP4…", 0.9f)
-        val output = File(workDir, "dubbed.mp4")
-        muxVideoAndAudio(videoFile, audioM4a, output, isCancelled) { p ->
-            onProgress("Đang đóng gói MP4…", 0.9f + p * 0.09f)
+        val muxed = File(workDir, "dubbed.mp4")
+        val audioTracks = mutableListOf<Pair<File, Pair<String, String>>>()
+        if (dubbedM4a != null) {
+            val dubTitle = if (targetLang == "vi") "Lồng tiếng Việt" else "Dubbed English"
+            audioTracks += dubbedM4a to (targetLang to dubTitle)
         }
-        onProgress("Đã xong.", 1f)
-        return output
+        if (originalTrackFile != null) {
+            val origTitle = if (transcript.langCode == "vi") {
+                "Tiếng gốc (Việt)"
+            } else {
+                "Original (English)"
+            }
+            audioTracks += originalTrackFile to (transcript.langCode to origTitle)
+        }
+        muxVideoAndAudios(videoFile, audioTracks, muxed, isCancelled) { p ->
+            onProgress("Đang đóng gói MP4…", 0.9f + p * 0.06f)
+        }
+
+        // 5) Phụ đề mềm (softsub tx3g, tắt/bật được) nếu được chọn.
+        // Ghép lỗi thì giữ nguyên video đã lồng tiếng và báo cảnh báo,
+        // không làm hỏng cả lượt; SRT rời vẫn xuất kèm ở service.
+        if (subtitleMode == SubtitleMode.NONE) {
+            onProgress("Đã xong.", 1f)
+            return DubOutput(muxed)
+        }
+        onProgress("Đang ghép ${subtitleMode.label.lowercase()} vào video…", 0.97f)
+        if (isCancelled()) throw MediaDecoder.CancelledException()
+        val cues = TextExport.subtitleCues(transcript, subtitleMode)
+        val subLang = when (subtitleMode) {
+            SubtitleMode.ORIGINAL -> transcript.langCode
+            else -> targetLang
+        }
+        val subTitle = when (subtitleMode) {
+            SubtitleMode.TRANSLATED ->
+                if (targetLang == "vi") "Tiếng Việt" else "English"
+            SubtitleMode.BILINGUAL -> "Song ngữ"
+            SubtitleMode.ORIGINAL ->
+                if (transcript.langCode == "vi") "Tiếng Việt" else "English"
+            SubtitleMode.NONE -> ""
+        }
+        return try {
+            val withSubs = File(workDir, "dubbed-softsub.mp4")
+            Mp4SoftSub.addSubtitleTrack(
+                muxed, withSubs, cues, durationSec, subLang, subTitle,
+            )
+            onProgress("Đã xong.", 1f)
+            DubOutput(withSubs)
+        } catch (e: Exception) {
+            DubOutput(muxed, softSubWarning = e.message ?: e.javaClass.simpleName)
+        }
     }
 
     // ------------------------------------------------------------ TTS
@@ -466,7 +570,33 @@ object DubEngine {
         if (segments.isEmpty()) {
             throw DubException("Bản dịch trống nên không đọc thành tiếng được.")
         }
-        val tts = TtsSynth(context, targetLang)
+        // Nguồn giọng theo Cài đặt riêng ngôn ngữ đích: hệ thống hoặc
+        // Piper ONNX đã tải. Piper chưa tải thì báo rõ, không tự đổi giọng.
+        val voiceSource = AppSettings.voiceSource(context, targetLang)
+        val piperVoice = AppSettings.piperVoice(context, targetLang)
+        if (voiceSource == VoiceSource.PIPER &&
+            !PiperVoiceStore.isInstalled(context, piperVoice)
+        ) {
+            throw DubException(
+                "Chưa tải giọng Piper ${piperVoice.label}. Hãy vào Cài đặt " +
+                    "→ Dịch & lồng tiếng → Giọng đọc để tải (khoảng " +
+                    "${piperVoice.approxBytes / 1_000_000} MB), hoặc đổi sang " +
+                    "giọng hệ thống.",
+            )
+        }
+        val piper = if (voiceSource == VoiceSource.PIPER) {
+            try {
+                PiperSynth(context, piperVoice)
+            } catch (e: Exception) {
+                throw DubException(
+                    "Không mở được giọng Piper ${piperVoice.label}: " +
+                        (e.message ?: e.javaClass.simpleName),
+                )
+            }
+        } else {
+            null
+        }
+        val tts = if (piper == null) TtsSynth(context, targetLang) else null
         try {
             val result = mutableListOf<PreparedSegment>()
             for ((index, segment) in segments.withIndex()) {
@@ -474,10 +604,21 @@ object DubEngine {
                 val text = segment.translatedText!!.trim()
                 val slotSec = (segment.endSec - segment.startSec).coerceAtLeast(0.4)
                 val rate = TranslateLogic.ttsSpeechRate(text, targetLang, slotSec)
-                val wav = File(workDir, "tts-$index.wav")
-                tts.synthesize(text, rate, wav)
-                val pcm = readWavMono(wav)
-                wav.delete()
+                val pcm = if (piper != null) {
+                    val (samples, sampleRate) = piper.synthesize(text, rate)
+                    if (samples.isEmpty()) {
+                        throw DubException(
+                            "Giọng Piper không tạo được tiếng cho một đoạn.",
+                        )
+                    }
+                    resample(samples, sampleRate, SAMPLE_RATE)
+                } else {
+                    val wav = File(workDir, "tts-$index.wav")
+                    tts!!.synthesize(text, rate, wav)
+                    val fromWav = readWavMono(wav)
+                    wav.delete()
+                    fromWav
+                }
                 // Vẫn dài hơn ô thời gian thì nén nhẹ cho vừa (tối đa tới
                 // đầu đoạn sau hoặc slot + 0,5 giây) để không chồng tiếng.
                 val nextStart = segments.getOrNull(index + 1)?.startSec
@@ -494,7 +635,8 @@ object DubEngine {
             }
             return result
         } finally {
-            tts.shutdown()
+            tts?.shutdown()
+            piper?.shutdown()
         }
     }
 
@@ -522,7 +664,23 @@ object DubEngine {
                 )
             }
             val locale = if (langCode == "vi") Locale("vi", "VN") else Locale.US
-            val langResult = tts.setLanguage(locale)
+            // Giọng hệ thống đã chọn trong Cài đặt; giọng biến mất thì
+            // dùng giọng mặc định của máy (không lỗi cả lượt lồng tiếng).
+            val savedName = AppSettings.systemVoiceName(context, langCode)
+            val (pickedName, _) = VoiceLogic.pickSystemVoice(
+                tts.voices.orEmpty().map { it.name }, savedName,
+            )
+            val picked = pickedName?.let { name ->
+                tts.voices.orEmpty().firstOrNull { it.name == name }
+            }
+            if (picked != null) {
+                tts.voice = picked
+            }
+            val langResult = if (picked != null) {
+                TextToSpeech.SUCCESS
+            } else {
+                tts.setLanguage(locale)
+            }
             if (langResult == TextToSpeech.LANG_MISSING_DATA ||
                 langResult == TextToSpeech.LANG_NOT_SUPPORTED
             ) {
@@ -722,6 +880,7 @@ object DubEngine {
         durationSec: Double,
         outputM4a: File,
         isCancelled: () -> Boolean,
+        originalGain: Float = DUCK_GAIN,
         onProgress: (Float) -> Unit,
     ) {
         val totalSamples = (durationSec * SAMPLE_RATE).toLong()
@@ -772,7 +931,7 @@ object DubEngine {
                             ).toInt()
                             val pcm = mixChunk(
                                 prepared, segmentFiles, originalFile,
-                                nextSample, count,
+                                nextSample, count, originalGain,
                             )
                             inputBuffer.clear()
                             inputBuffer.order(ByteOrder.nativeOrder())
@@ -835,6 +994,7 @@ object DubEngine {
         originalFile: RandomAccessFile?,
         startSample: Long,
         count: Int,
+        originalGain: Float = DUCK_GAIN,
     ): FloatArray {
         val out = FloatArray(count)
         // Tiếng gốc nền: raw PCM16 16 kHz, đọc theo vị trí tương ứng.
@@ -854,7 +1014,7 @@ object DubEngine {
                     val pos = i.toDouble() * 16_000.0 / SAMPLE_RATE
                     val index = pos.toInt()
                     if (index < orig.size) {
-                        out[i] += orig[index] * DUCK_GAIN
+                        out[i] += orig[index] * originalGain
                     }
                 }
             }
@@ -897,26 +1057,28 @@ object DubEngine {
 
     // ------------------------------------------------------------ mux
 
-    private fun muxVideoAndAudio(
+    /**
+     * Mux hình gốc + 1..2 track tiếng vào MP4 (copy sample, không nén lại).
+     * [audioTracks]: file chứa track tiếng kèm (mã ngôn ngữ, tên track);
+     * track đầu tiên là track mặc định khi mở trong trình phát.
+     */
+    private fun muxVideoAndAudios(
         videoFile: File,
-        audioM4a: File,
+        audioTracks: List<Pair<File, Pair<String, String>>>,
         output: File,
         isCancelled: () -> Boolean,
         onProgress: (Float) -> Unit,
     ) {
+        require(audioTracks.isNotEmpty()) { "Không có track tiếng để đóng gói." }
         val videoExtractor = MediaExtractor()
-        val audioExtractor = MediaExtractor()
+        val audioExtractors = mutableListOf<MediaExtractor>()
         var muxer: MediaMuxer? = null
         var muxerStarted = false
         try {
             videoExtractor.setDataSource(videoFile.absolutePath)
-            audioExtractor.setDataSource(audioM4a.absolutePath)
             val videoTrackIn = findTrack(videoExtractor, "video/")
                 ?: throw DubException("Video gốc không có luồng hình.")
-            val audioTrackIn = findTrack(audioExtractor, "audio/")
-                ?: throw DubException("Không tạo được luồng tiếng lồng.")
             videoExtractor.selectTrack(videoTrackIn)
-            audioExtractor.selectTrack(audioTrackIn)
 
             val muxerInstance = MediaMuxer(
                 output.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4,
@@ -925,34 +1087,74 @@ object DubEngine {
             val rotation = videoRotation(videoFile)
             if (rotation != 0) muxerInstance.setOrientationHint(rotation)
             val videoTrackOut = muxerInstance.addTrack(videoExtractor.getTrackFormat(videoTrackIn))
-            val audioTrackOut = muxerInstance.addTrack(audioExtractor.getTrackFormat(audioTrackIn))
+
+            // Mỗi track tiếng: extractor riêng, ghi ngôn ngữ + tên track
+            // (MediaMuxer/trình phát có thể bỏ qua tên, ngôn ngữ thường hiện).
+            data class AudioLane(
+                val extractor: MediaExtractor,
+                val trackOut: Int,
+                var done: Boolean = false,
+            )
+            val lanes = mutableListOf<AudioLane>()
+            for ((file, langAndTitle) in audioTracks) {
+                val extractor = MediaExtractor()
+                audioExtractors += extractor
+                extractor.setDataSource(file.absolutePath)
+                val trackIn = findTrack(extractor, "audio/")
+                    ?: throw DubException("Không tìm thấy luồng tiếng để đóng gói.")
+                extractor.selectTrack(trackIn)
+                val format = extractor.getTrackFormat(trackIn)
+                try {
+                    format.setString(MediaFormat.KEY_LANGUAGE, langAndTitle.first)
+                    // "title" là khóa metadata tên track (không có hằng công khai).
+                    format.setString("title", langAndTitle.second)
+                } catch (_: Exception) {
+                    // Tên/ngôn ngữ chỉ là metadata phụ, lỗi thì bỏ qua.
+                }
+                lanes += AudioLane(extractor, muxerInstance.addTrack(format))
+            }
             muxerInstance.start()
             muxerStarted = true
 
             val durationUs = maxOf(
                 trackDurationUs(videoExtractor, videoTrackIn),
-                trackDurationUs(audioExtractor, audioTrackIn),
+                lanes.maxOfOrNull { trackDurationUs(it.extractor, findTrack(it.extractor, "audio/") ?: 0) } ?: 0L,
             ).coerceAtLeast(1)
             var buffer = ByteBuffer.allocate(1024 * 1024)
             val info = MediaCodec.BufferInfo()
             var videoDone = false
-            var audioDone = false
-            while (!videoDone || !audioDone) {
+            while (!videoDone || lanes.any { !it.done }) {
                 if (isCancelled()) throw MediaDecoder.CancelledException()
-                val videoTime = if (videoDone) Long.MAX_VALUE
-                else videoExtractor.sampleTime
-                val audioTime = if (audioDone) Long.MAX_VALUE
-                else audioExtractor.sampleTime
-                if (videoTime == -1L && audioTime == -1L) break
-                val useVideo = when {
-                    videoDone || videoTime == -1L -> false
-                    audioDone || audioTime == -1L -> true
-                    else -> videoTime <= audioTime
+                // Chọn sample có mốc thời gian nhỏ nhất trong các track còn lại
+                // để sample trong MP4 tăng dần theo thời gian.
+                var bestTime = Long.MAX_VALUE
+                var bestLane: AudioLane? = null
+                var useVideo = false
+                if (!videoDone) {
+                    val t = videoExtractor.sampleTime
+                    if (t == -1L) {
+                        videoDone = true
+                    } else {
+                        bestTime = t
+                        useVideo = true
+                    }
                 }
-                val extractor = if (useVideo) videoExtractor else audioExtractor
+                for (lane in lanes) {
+                    if (lane.done) continue
+                    val t = lane.extractor.sampleTime
+                    if (t == -1L) {
+                        lane.done = true
+                    } else if (t < bestTime) {
+                        bestTime = t
+                        bestLane = lane
+                        useVideo = false
+                    }
+                }
+                if (bestTime == Long.MAX_VALUE) break
+                val extractor = if (useVideo) videoExtractor else bestLane!!.extractor
                 val sampleSize = extractor.sampleSize
                 if (sampleSize < 0) {
-                    if (useVideo) videoDone = true else audioDone = true
+                    if (useVideo) videoDone = true else bestLane!!.done = true
                     continue
                 }
                 if (sampleSize > buffer.capacity()) {
@@ -961,7 +1163,7 @@ object DubEngine {
                 buffer.clear()
                 val read = extractor.readSampleData(buffer, 0)
                 if (read < 0) {
-                    if (useVideo) videoDone = true else audioDone = true
+                    if (useVideo) videoDone = true else bestLane!!.done = true
                     continue
                 }
                 info.set(
@@ -974,18 +1176,18 @@ object DubEngine {
                     },
                 )
                 muxerInstance.writeSampleData(
-                    if (useVideo) videoTrackOut else audioTrackOut, buffer, info,
+                    if (useVideo) videoTrackOut else bestLane!!.trackOut, buffer, info,
                 )
                 onProgress(
                     (info.presentationTimeUs.toFloat() / durationUs).coerceIn(0f, 1f),
                 )
                 if (!extractor.advance()) {
-                    if (useVideo) videoDone = true else audioDone = true
+                    if (useVideo) videoDone = true else bestLane!!.done = true
                 }
             }
         } finally {
             videoExtractor.release()
-            audioExtractor.release()
+            audioExtractors.forEach { it.release() }
             if (muxerStarted) {
                 try { muxer?.stop() } catch (_: Exception) {}
             }

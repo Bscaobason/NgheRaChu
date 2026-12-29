@@ -21,8 +21,29 @@ Thành phần của bên thứ ba được dùng trong app:
    Nguồn: https://github.com/TeamNewPipe/NewPipeExtractor
    Giấy phép: GNU General Public License v3.0 (GPL-3.0).
 
-Model được CI tải về và nhúng vào APK khi build; mã nguồn app này cùng
+Từ 1.2.0 model được app tải lần đầu từ Hugging Face TelegramMessenger/TinyASR; mã nguồn app này cùng
 script build được công khai để người nhận APK có thể tự build lại.
+
+4. sherpa-onnx v1.13.8 — thư viện chạy giọng Piper ONNX offline
+   (AAR chính thức, CI tải từ GitHub Release, chỉ đóng gói arm64-v8a).
+   Nguồn: https://github.com/k2-fsa/sherpa-onnx
+   Giấy phép: Apache License 2.0.
+
+5. Piper / espeak-ng — giọng đọc VITS ONNX và dữ liệu phát âm
+   (espeak-ng-data kèm trong gói giọng tải lần đầu).
+   Nguồn: https://github.com/OHF-Voice/piper1-gpl
+          https://huggingface.co/rhasspy/piper-voices
+   Giấy phép: GNU General Public License v3.0 or later (GPL-3.0-or-later).
+   Giọng tải thêm (giấy phép dữ liệu huấn luyện theo MODEL_CARD):
+   - vi_VN-vais1000-medium: dữ liệu VAIS-1000, CC BY 4.0
+     (ghi công: VAIS-1000 corpus).
+   - en_US-kristin-medium: dữ liệu LibriVox, public domain.
+   - en_US-john-medium: dữ liệu CC0 1.0.
+   Gói giọng đóng gói sẵn của sherpa-onnx (tts-models):
+   https://github.com/k2-fsa/sherpa-onnx/releases/tag/tts-models
+
+6. Apache Commons Compress 1.28.0 — giải nén gói giọng .tar.bz2.
+   Giấy phép: Apache License 2.0.
 
 Google ML Kit Translate (com.google.mlkit:translate) is used for
 on-device translation; subject to Google ML Kit Terms of Service.
