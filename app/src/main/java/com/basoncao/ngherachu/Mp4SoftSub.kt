@@ -163,7 +163,7 @@ object Mp4SoftSub {
 
     // ------------------------------------------------------------ đọc hộp
 
-    internal fun parseBoxes(bytes: ByteArray, start: Long, end: Long): List<Box> {
+    private fun parseBoxes(bytes: ByteArray, start: Long, end: Long): List<Box> {
         val boxes = mutableListOf<Box>()
         var pos = start
         while (pos + 8 <= end && pos + 8 <= bytes.size) {
