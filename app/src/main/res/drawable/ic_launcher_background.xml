@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Icon mẫu C "Video phụ đề" — lớp nền: navy #0F172A chuyển teal đậm
+     #155E75 theo đường chéo, vẽ bằng mảng màu để tương thích mọi launcher. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:fillColor="#0F172A"
+        android:pathData="M0,0h108v108h-108z" />
+    <path
+        android:fillColor="#155E75"
+        android:pathData="M108,34 L108,108 L30,108 C58,86 86,60 108,34 Z" />
+    <path
+        android:fillColor="#164E63"
+        android:pathData="M108,58 L108,108 L58,108 C78,92 96,75 108,58 Z" />
+</vector>

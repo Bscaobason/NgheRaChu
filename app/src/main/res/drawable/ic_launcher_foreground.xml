@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Icon mẫu C "Video phụ đề" — lớp trước, nằm trong vùng an toàn 72dp giữa
+     (18..90): vòng tròn cyan #22D3EE chứa tam giác phát #082F49 ở trái,
+     ba cột sóng âm trắng ở phải, thanh phụ đề trắng bo tròn ở dưới với
+     hai vạch chữ teal đậm + cyan. Hình khối đậm để đọc rõ ở kích thước nhỏ. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Vòng tròn nút phát -->
+    <path
+        android:fillColor="#22D3EE"
+        android:pathData="M43,31 a17,17 0 1,0 0.001,0 Z" />
+    <!-- Tam giác phát -->
+    <path
+        android:fillColor="#082F49"
+        android:strokeColor="#082F49"
+        android:strokeWidth="3"
+        android:strokeLineJoin="round"
+        android:pathData="M38.5,40.5 L52,48 L38.5,55.5 Z" />
+    <!-- Ba cột sóng âm -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M65,43.5 a2.5,2.5 0 0,1 5,0 v9 a2.5,2.5 0 0,1 -5,0 Z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M74,38.5 a2.5,2.5 0 0,1 5,0 v19 a2.5,2.5 0 0,1 -5,0 Z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M83,43.5 a2.5,2.5 0 0,1 5,0 v9 a2.5,2.5 0 0,1 -5,0 Z" />
+    <!-- Thanh phụ đề -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M28,70 h52 a5.5,5.5 0 0,1 0,11 h-52 a5.5,5.5 0 0,1 0,-11 Z" />
+    <path
+        android:fillColor="#155E75"
+        android:pathData="M34,74.2 h21 a1.6,1.6 0 0,1 0,3.2 h-21 a1.6,1.6 0 0,1 0,-3.2 Z" />
+    <path
+        android:fillColor="#22D3EE"
+        android:pathData="M60,74.2 h13 a1.6,1.6 0 0,1 0,3.2 h-13 a1.6,1.6 0 0,1 0,-3.2 Z" />
+</vector>
