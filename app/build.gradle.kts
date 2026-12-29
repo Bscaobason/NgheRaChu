@@ -89,7 +89,7 @@ android {
         }
     }
     androidResources {
-        noCompress += "gz"
+        noCompress += "gzipdata"
     }
 }
 
