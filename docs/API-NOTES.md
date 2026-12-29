@@ -133,11 +133,23 @@ trên điện thoại của anh Sơn.
   `Task<String>`, chờ bằng `Tasks.await`. Model tải lần đầu qua Play
   services; chưa kiểm chứng trên máy thật (Honor Magic V3 có Google
   services hay không, giọng/model tải được không).
-- Gemini REST: `POST https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-lite:generateContent`,
-  header `x-goog-api-key`, `generationConfig.responseMimeType=application/json`,
+- Gemini REST (1.3.1): `POST https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent`;
+  lỗi 404 truy cập model (tài khoản chưa được cấp) thì tự thử lại
+  `gemini-3.1-flash-lite` và nhớ model cho các lô sau trong cùng lượt dịch
+  (logic thuần `GeminiModelLogic`). Không đặt temperature/topK/topP vì
+  Gemini 3.5 không hỗ trợ giá trị tùy chỉnh. Header `x-goog-api-key`,
+  `generationConfig.responseMimeType=application/json`,
   đọc `candidates[0].content.parts[].text`. Dịch theo lô, bắt buộc trả
   mảng JSON đúng số đoạn; parse bằng parser thuần trong TranslateLogic.
-  API key lưu mã hóa AES-GCM bằng Android Keystore (SecureKeyStore).
+  Nhiều API key lưu mã hóa AES-GCM bằng Android Keystore (SecureKeyStore,
+  key đơn của bản cũ tự chuyển thành key đầu danh sách); dịch bắt đầu từ
+  key dùng được gần nhất, lỗi 429/400/401/403 tự chuyển key tiếp theo
+  (logic thuần `GeminiKeyLogic`); mỗi key chỉ thử một lần trong một lượt
+  dịch — key đã lỗi bị bỏ qua hẳn cho các lô còn lại, hết key chưa thử
+  thì báo lỗi, không quay vòng. Lỗi 404 model chuyển model dự phòng với
+  cùng key (không tính key lỗi), cả hai model đều 404 thì key đó cũng
+  bị bỏ qua luôn; lỗi mạng/5xx không xoay key. Hạn mức tính theo dự án
+  Google, nhiều key cùng dự án vẫn chung hạn mức.
 - TTS: `TextToSpeech.synthesizeToFile(text, Bundle, File, utteranceId)` +
   `UtteranceProgressListener`; WAV PCM16/8 đọc thủ công, resample 22050 Hz.
   Chưa kiểm chứng giọng tiếng Việt trên máy thật.
@@ -193,3 +205,17 @@ trên điện thoại của anh Sơn.
   pipeline lồng tiếng; speed = hệ số tốc độ khớp mốc thời gian.
   Chưa kiểm chứng trên máy thật: tải/giải nén gói giọng, chất lượng
   đọc tiếng Việt Vais1000, tốc độ tổng hợp trên Honor Magic V3.
+- Giọng tự nhập + metadata (1.3.1, sửa văng app 29/12): file `.onnx`
+  Piper thô không có `metadata_props` sherpa (`comment=piper`,
+  `sample_rate`, `n_speakers`, `voice`, `has_espeak`…); sherpa-onnx
+  v1 đọc thiếu khóa là `_Exit(-1)` ở native, try/catch không cứu
+  được — nghe thử giọng nhập văng app, giọng chuẩn Vais1000 (đã đóng
+  metadata trong gói sherpa) bình thường. App tự đóng metadata vào
+  giọng nhập lúc nhập và tự sửa giọng đã nhập ở lần mở đầu tiên
+  (duyệt protobuf cấp trên cùng theo luồng, giữ nguyên các trường
+  khác), sinh lại `tokens.txt` chỉ ký hiệu một code point, kiểm tra
+  model/tokens/`_`/`^`/`$`/espeak-ng-data đủ file lõi/lexicon trước
+  khi gọi native, chỉ truyền một trong dataDir/lexicon (dataDir có
+  mặt thì sherpa bỏ qua lexicon; dataDir không tồn tại làm native
+  thoát). Nhật ký lỗi giọng đọc trong Cài đặt ghi giai đoạn trước
+  mỗi lần gọi native.
