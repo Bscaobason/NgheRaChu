@@ -29,13 +29,22 @@
         android:label="@string/app_name"
         android:roundIcon="@mipmap/ic_launcher_round"
         android:supportsRtl="true"
+        android:resizeableActivity="true"
         android:theme="@style/Theme.NgheRaChu">
 
+        <!-- Máy gập (Honor Magic V3...): gập/mở/xoay chỉ đổi cấu hình màn
+             hình, Activity KHÔNG bị tạo lại nên tiến trình đang xử lý, ghi
+             trực tiếp, link đã dán và kết quả đang xem giữ nguyên.
+             uiMode/fontScale/locale cố ý không khai báo: đổi chế độ tối,
+             cỡ chữ hay ngôn ngữ hệ thống thì Activity tạo lại để giao diện
+             đúng màu/cỡ chữ, trạng thái được khôi phục qua
+             onSaveInstanceState trong MainActivity. -->
         <activity
             android:name=".MainActivity"
-            android:configChanges="orientation|screenSize|keyboardHidden|uiMode"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|keyboard|density|navigation"
             android:exported="true"
             android:launchMode="singleTop"
+            android:resizeableActivity="true"
             android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
