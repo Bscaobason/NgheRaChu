@@ -23,10 +23,10 @@ object ModelInstaller {
     )
 
     private val MODELS = listOf(
-        AssetModel("models/vi.tzf.gz", "vi.tzf", 20_000_000, "tiếng Việt"),
-        AssetModel("models/en-ru-uk.tzf.gz", "en-ru-uk.tzf", 18_000_000, "tiếng Anh"),
-        AssetModel("models/silero_vad.onnx.gz", "silero_vad.onnx", 500_000, "phát hiện tiếng nói"),
-        AssetModel("models/tinylid.bin.gz", "tinylid.bin", 2_000_000, "nhận diện ngôn ngữ"),
+        AssetModel("models/vi.tzf.gzipdata", "vi.tzf", 20_000_000, "tiếng Việt"),
+        AssetModel("models/en-ru-uk.tzf.gzipdata", "en-ru-uk.tzf", 18_000_000, "tiếng Anh"),
+        AssetModel("models/silero_vad.onnx.gzipdata", "silero_vad.onnx", 500_000, "phát hiện tiếng nói"),
+        AssetModel("models/tinylid.bin.gzipdata", "tinylid.bin", 2_000_000, "nhận diện ngôn ngữ"),
     )
 
     @Synchronized
