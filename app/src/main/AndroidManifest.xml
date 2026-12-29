@@ -77,6 +77,11 @@
             android:exported="false"
             android:foregroundServiceType="dataSync" />
 
+        <service
+            android:name=".DubbingService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
+
         <!-- Cấp file APK cập nhật trong cache cho trình cài đặt hệ thống -->
         <provider
             android:name=".ApkFileProvider"
