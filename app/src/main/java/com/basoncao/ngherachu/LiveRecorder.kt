@@ -23,7 +23,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 class LiveRecorder(
     private val context: Context,
     private val langChoice: LangChoice,
-    private val listener: Listener,
+    initialListener: Listener,
     private val finalBeam: Int = 0,
 ) {
     interface Listener {
@@ -32,6 +32,73 @@ class LiveRecorder(
         fun onPartial(committed: List<Segment>, partial: List<Segment>)
         fun onFinished(transcript: Transcript?)
         fun onError(message: String)
+    }
+
+    // Giao diện có thể bị tạo lại (đổi chế độ tối/ngôn ngữ hệ thống) trong
+    // lúc đang ghi: listener gắn lại được qua rebind(), và mọi sự kiện đều
+    // được ghi nhớ để giao diện mới bắt kịp ngay trạng thái hiện tại.
+    @Volatile
+    private var delegate: Listener = initialListener
+    @Volatile
+    private var lastStage: String = ""
+    @Volatile
+    private var lastLevel: Float = 0f
+    @Volatile
+    private var lastElapsedSec: Double = 0.0
+    @Volatile
+    private var committedSnapshot: List<Segment> = emptyList()
+    @Volatile
+    private var partialSnapshot: List<Segment> = emptyList()
+    @Volatile
+    private var finishedTranscript: Transcript? = null
+    @Volatile
+    private var finished: Boolean = false
+    @Volatile
+    private var errorMessage: String? = null
+
+    private val listener: Listener = object : Listener {
+        override fun onStage(stage: String) {
+            lastStage = stage
+            delegate.onStage(stage)
+        }
+
+        override fun onLevel(rms: Float, elapsedSec: Double) {
+            lastLevel = rms
+            lastElapsedSec = elapsedSec
+            delegate.onLevel(rms, elapsedSec)
+        }
+
+        override fun onPartial(committed: List<Segment>, partial: List<Segment>) {
+            committedSnapshot = committed
+            partialSnapshot = partial
+            delegate.onPartial(committed, partial)
+        }
+
+        override fun onFinished(transcript: Transcript?) {
+            finishedTranscript = transcript
+            finished = true
+            delegate.onFinished(transcript)
+        }
+
+        override fun onError(message: String) {
+            errorMessage = message
+            delegate.onError(message)
+        }
+    }
+
+    /** Gắn giao diện mới (sau khi Activity tạo lại) và phát lại trạng thái. */
+    fun rebind(newListener: Listener) {
+        delegate = newListener
+        if (lastStage.isNotEmpty()) newListener.onStage(lastStage)
+        if (lastElapsedSec > 0.0) newListener.onLevel(lastLevel, lastElapsedSec)
+        if (committedSnapshot.isNotEmpty() || partialSnapshot.isNotEmpty()) {
+            newListener.onPartial(committedSnapshot, partialSnapshot)
+        }
+        val error = errorMessage
+        when {
+            error != null -> newListener.onError(error)
+            finished -> newListener.onFinished(finishedTranscript)
+        }
     }
 
     private val running = AtomicBoolean(false)
@@ -46,6 +113,14 @@ class LiveRecorder(
     fun start() {
         if (!running.compareAndSet(false, true)) return
         stopRequested.set(false)
+        lastStage = ""
+        lastLevel = 0f
+        lastElapsedSec = 0.0
+        committedSnapshot = emptyList()
+        partialSnapshot = emptyList()
+        finishedTranscript = null
+        finished = false
+        errorMessage = null
         recordThread = Thread({ runLoop() }, "ngherachu-live-mic").apply { start() }
     }
 
@@ -247,4 +322,16 @@ class LiveRecorder(
         private const val MAX_CHUNK_SEC = 60.0
         private const val PARTIAL_EVERY_SAMPLES = 4L * SAMPLE_RATE
     }
+}
+
+/**
+ * Phiên ghi trực tiếp đang chạy, giữ ngoài Activity: gập/mở máy không tạo
+ * lại Activity (đã khai báo configChanges), còn khi Activity bị tạo lại vì
+ * lý do khác thì phiên ghi vẫn sống và giao diện mới gắn lại qua
+ * [LiveRecorder.rebind]. Chỉ dừng ghi khi người dùng bấm Dừng hoặc đóng hẳn
+ * app (Activity isFinishing).
+ */
+object LiveSession {
+    @Volatile
+    var recorder: LiveRecorder? = null
 }

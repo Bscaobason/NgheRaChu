@@ -6,7 +6,7 @@ import java.io.FileOutputStream
 import java.util.zip.GZIPInputStream
 
 /**
- * Giải nén model nhúng trong APK (assets/models/*.gz) vào filesDir/models
+ * Giải nén model nhúng trong APK (thư mục assets/models, file .gz) vào filesDir/models
  * ở lần dùng đầu tiên. Có dấu phiên bản để bản app sau tự cập nhật model.
  * Model chỉ đến từ chính APK, không tải từ mạng.
  */

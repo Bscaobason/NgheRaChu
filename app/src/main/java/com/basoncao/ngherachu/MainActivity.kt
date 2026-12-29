@@ -8,6 +8,7 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
@@ -20,6 +21,7 @@ import android.view.Gravity
 import android.view.View
 import android.widget.Button
 import android.widget.EditText
+import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ProgressBar
@@ -47,8 +49,17 @@ class MainActivity : Activity() {
     private var tab: Tab = Tab.FILE
     private var langChoice: LangChoice = LangChoice.AUTO
     private var currentTranscript: Transcript? = null
-    private var liveRecorder: LiveRecorder? = null
+
+    // Phiên ghi giữ ngoài Activity (LiveSession) để gập/mở máy hay Activity
+    // bị tạo lại đều không dừng ghi.
+    private val liveRecorder: LiveRecorder? get() = LiveSession.recorder
     private var pendingExportText: String? = null
+
+    // Cột nội dung + thanh tab: giới hạn bề rộng và căn giữa ở màn trong
+    // máy gập/màn rộng, giữ nguyên toàn bề rộng khi gập (màn ngoài).
+    private lateinit var scrollView: ScrollView
+    private lateinit var contentColumn: LinearLayout
+    private lateinit var tabBarView: LinearLayout
 
     private lateinit var langButtons: Map<LangChoice, Button>
     private lateinit var tabButtons: Map<Tab, Button>
@@ -93,13 +104,36 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        langChoice = AppSettings.defaultLang(this)
+        langChoice = savedInstanceState?.getString(KEY_LANG)
+            ?.let { LangChoice.fromCode(it) }
+            ?: AppSettings.defaultLang(this)
         buildUi()
         selectLang(langChoice)
-        selectTab(Tab.FILE)
+        // Khôi phục trạng thái giao diện nếu Activity bị hệ thống tạo lại
+        // (đổi chế độ tối/ngôn ngữ/cỡ chữ hệ thống...). Gập/mở máy không
+        // đi qua đường này vì đã khai báo configChanges trong manifest.
+        if (savedInstanceState != null) {
+            restoreUiState(savedInstanceState)
+        } else {
+            selectTab(Tab.FILE)
+        }
+        // Tiến trình file chạy trong TranscribeService + JobManager dùng
+        // chung: gắn listener là nhận ngay trạng thái/tiến độ/kết quả hiện
+        // tại, kể cả khi giao diện vừa mở lại giữa chừng.
         JobManager.addListener(jobListener)
-        handleIncomingIntent(intent)
-        maybeAutoCheckUpdate()
+        // Ghi trực tiếp đang chạy dở thì gắn giao diện mới vào phiên ghi cũ.
+        liveRecorder?.let { recorder ->
+            if (recorder.isRunning) {
+                liveToggleButton.text = "Dừng ghi"
+            }
+            recorder.rebind(liveListener())
+        }
+        if (savedInstanceState == null) {
+            // Chỉ xử lý intent mở/chia sẻ ở lần tạo đầu; lần tạo lại mà xử
+            // lý nữa sẽ chạy lại job hoặc lấy lại link ngoài ý muốn.
+            handleIncomingIntent(intent)
+            maybeAutoCheckUpdate()
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -108,9 +142,81 @@ class MainActivity : Activity() {
         handleIncomingIntent(intent)
     }
 
+    /**
+     * Gập/mở máy gập, xoay màn, chia đôi màn hình: Activity không bị tạo
+     * lại (configChanges trong manifest), chỉ co giãn cột nội dung theo bề
+     * rộng mới. Tab, ngôn ngữ, link đã dán, kết quả, tiến độ và ghi trực
+     * tiếp đều giữ nguyên vì không có view nào bị dựng lại.
+     */
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        applyContentWidth(newConfig.screenWidthDp)
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putString(KEY_TAB, tab.name)
+        outState.putString(KEY_LANG, langChoice.code)
+        outState.putString(KEY_LINK_TEXT, linkInput.text?.toString().orEmpty())
+        outState.putString(KEY_TRANSCRIPT_ID, currentTranscript?.id)
+        outState.putInt(KEY_SCROLL_Y, scrollView.scrollY)
+        linkPreview?.let { preview ->
+            outState.putString(KEY_PREVIEW_SOURCE, preview.sourceUrl)
+            outState.putString(KEY_PREVIEW_TITLE, preview.title)
+            outState.putString(KEY_PREVIEW_UPLOADER, preview.uploader)
+            outState.putLong(KEY_PREVIEW_DURATION, preview.durationSec)
+            outState.putString(KEY_PREVIEW_THUMBNAIL, preview.thumbnailUrl)
+            outState.putString(KEY_PREVIEW_DOWNLOAD, preview.downloadUrl)
+            outState.putString(KEY_PREVIEW_EXTENSION, preview.fileExtension)
+            outState.putString(KEY_PREVIEW_SERVICE, preview.serviceLabel)
+            outState.putString(KEY_PREVIEW_FORMAT, preview.formatLabel)
+            outState.putLong(KEY_PREVIEW_SIZE, preview.sizeBytes)
+        }
+    }
+
+    private fun restoreUiState(savedInstanceState: Bundle) {
+        linkInput.setText(savedInstanceState.getString(KEY_LINK_TEXT).orEmpty())
+        val previewSource = savedInstanceState.getString(KEY_PREVIEW_SOURCE)
+        val previewDownload = savedInstanceState.getString(KEY_PREVIEW_DOWNLOAD)
+        if (!previewSource.isNullOrBlank() && !previewDownload.isNullOrBlank()) {
+            showLinkPreview(
+                LinkPreview(
+                    sourceUrl = previewSource,
+                    title = savedInstanceState.getString(KEY_PREVIEW_TITLE).orEmpty(),
+                    uploader = savedInstanceState.getString(KEY_PREVIEW_UPLOADER).orEmpty(),
+                    durationSec = savedInstanceState.getLong(KEY_PREVIEW_DURATION, -1),
+                    thumbnailUrl = savedInstanceState.getString(KEY_PREVIEW_THUMBNAIL),
+                    downloadUrl = previewDownload,
+                    fileExtension = savedInstanceState.getString(KEY_PREVIEW_EXTENSION)
+                        ?: "m4a",
+                    serviceLabel = savedInstanceState.getString(KEY_PREVIEW_SERVICE)
+                        ?: "Link",
+                    formatLabel = savedInstanceState.getString(KEY_PREVIEW_FORMAT).orEmpty(),
+                    sizeBytes = savedInstanceState.getLong(KEY_PREVIEW_SIZE, -1),
+                ),
+            )
+        }
+        savedInstanceState.getString(KEY_TRANSCRIPT_ID)?.let { id ->
+            TranscriptStore(this).get(id)?.let { showTranscript(it) }
+        }
+        val restoredTab = savedInstanceState.getString(KEY_TAB)
+            ?.let { name -> Tab.entries.firstOrNull { it.name == name } }
+            ?: Tab.FILE
+        selectTab(restoredTab)
+        val scrollY = savedInstanceState.getInt(KEY_SCROLL_Y, 0)
+        if (scrollY > 0) {
+            scrollView.post { scrollView.scrollTo(0, scrollY) }
+        }
+    }
+
     override fun onDestroy() {
         JobManager.removeListener(jobListener)
-        liveRecorder?.stop()
+        // Chỉ dừng ghi khi đóng hẳn app; Activity bị tạo lại (đổi cấu hình
+        // ngoài configChanges) thì phiên ghi tiếp tục, giao diện mới gắn lại.
+        if (isFinishing) {
+            liveRecorder?.stop()
+            LiveSession.recorder = null
+        }
         super.onDestroy()
     }
 
@@ -126,10 +232,12 @@ class MainActivity : Activity() {
                 LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f,
             )
         }
+        scrollView = scroll
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(18), dp(18), dp(18), dp(18))
         }
+        contentColumn = content
         scroll.addView(content)
         root.addView(scroll)
 
@@ -205,9 +313,46 @@ class MainActivity : Activity() {
             Tab.SETTINGS to tabButton("Cài đặt", Tab.SETTINGS),
         )
         tabButtons.values.forEach { tabBar.addView(it) }
+        tabBarView = tabBar
         root.addView(tabBar)
 
         setContentView(root)
+        applyContentWidth(resources.configuration.screenWidthDp)
+    }
+
+    /**
+     * Co giãn theo bề rộng màn hình hiện tại: màn ngoài máy gập (hẹp) dùng
+     * toàn bề rộng như điện thoại thường; màn trong (rộng) giới hạn cột nội
+     * dung và thanh tab ở [MAX_CONTENT_WIDTH_DP] rồi căn giữa, tránh thẻ và
+     * nút bị kéo giãn xấu. Chỉ đổi layoutParams, không dựng lại view nên
+     * trạng thái đang làm giữ nguyên khi gập/mở.
+     */
+    private fun applyContentWidth(screenWidthDp: Int) {
+        if (!::contentColumn.isInitialized || !::tabBarView.isInitialized) return
+        val wide = screenWidthDp > MAX_CONTENT_WIDTH_DP
+        val columnWidth = if (wide) {
+            dp(MAX_CONTENT_WIDTH_DP)
+        } else {
+            LinearLayout.LayoutParams.MATCH_PARENT
+        }
+        contentColumn.layoutParams = FrameLayout.LayoutParams(
+            columnWidth,
+            FrameLayout.LayoutParams.WRAP_CONTENT,
+        ).apply { gravity = Gravity.CENTER_HORIZONTAL }
+        val sidePadding = dp(if (wide) 24 else 18)
+        contentColumn.setPadding(sidePadding, dp(18), sidePadding, dp(18))
+        tabBarView.layoutParams = LinearLayout.LayoutParams(
+            columnWidth,
+            LinearLayout.LayoutParams.WRAP_CONTENT,
+        ).apply {
+            gravity = Gravity.CENTER_HORIZONTAL
+            marginStart = dp(16)
+            marginEnd = dp(16)
+            topMargin = dp(6)
+            bottomMargin = dp(14)
+        }
+        contentColumn.requestLayout()
+        tabBarView.requestLayout()
     }
 
     private fun buildFilePane(): LinearLayout {
@@ -1143,64 +1288,77 @@ class MainActivity : Activity() {
         startLive()
     }
 
+    /**
+     * Listener ghi trực tiếp gắn với giao diện hiện tại. Khi Activity bị tạo
+     * lại giữa lúc ghi, giao diện mới gọi lại hàm này rồi
+     * [LiveRecorder.rebind] để bắt kịp trạng thái/thời gian/chữ đã ghi.
+     */
+    private fun liveListener(): LiveRecorder.Listener = object : LiveRecorder.Listener {
+        override fun onStage(stage: String) {
+            runOnUiThread { liveStatus.text = stage }
+        }
+
+        override fun onLevel(rms: Float, elapsedSec: Double) {
+            runOnUiThread {
+                liveElapsed.text = TextExport.formatClock(elapsedSec)
+                liveLevel.progress = (rms * 400).toInt().coerceIn(0, 100)
+            }
+        }
+
+        override fun onPartial(committed: List<Segment>, partial: List<Segment>) {
+            runOnUiThread {
+                val showTimes = AppSettings.showTimestamps(this@MainActivity)
+                val committedText = committed.joinToString("\n\n") {
+                    if (showTimes) {
+                        "[${TextExport.formatClock(it.startSec)}] ${it.text}"
+                    } else {
+                        it.text
+                    }
+                }
+                val partialText = partial.joinToString(" ") { it.text }
+                liveText.text = when {
+                    committedText.isEmpty() -> partialText
+                    partialText.isEmpty() -> committedText
+                    else -> "$committedText\n\n$partialText"
+                }
+            }
+        }
+
+        override fun onFinished(transcript: Transcript?) {
+            runOnUiThread {
+                LiveSession.recorder = null
+                liveToggleButton.isEnabled = true
+                liveToggleButton.text = "Bắt đầu ghi"
+                liveLevel.progress = 0
+                if (transcript != null) {
+                    liveStatus.text = "Đã lưu vào lịch sử."
+                    showTranscript(transcript)
+                } else {
+                    liveStatus.text = "Không nghe thấy lời nói rõ trong bản ghi."
+                }
+            }
+        }
+
+        override fun onError(message: String) {
+            runOnUiThread {
+                liveToggleButton.isEnabled = true
+                liveToggleButton.text = "Bắt đầu ghi"
+                liveStatus.text = message
+            }
+        }
+    }
+
     private fun startLive() {
         liveText.text = ""
         liveElapsed.text = "00:00"
         liveToggleButton.text = "Dừng ghi"
-        val recorder = LiveRecorder(this, langChoice, object : LiveRecorder.Listener {
-            override fun onStage(stage: String) {
-                runOnUiThread { liveStatus.text = stage }
-            }
-
-            override fun onLevel(rms: Float, elapsedSec: Double) {
-                runOnUiThread {
-                    liveElapsed.text = TextExport.formatClock(elapsedSec)
-                    liveLevel.progress = (rms * 400).toInt().coerceIn(0, 100)
-                }
-            }
-
-            override fun onPartial(committed: List<Segment>, partial: List<Segment>) {
-                runOnUiThread {
-                    val showTimes = AppSettings.showTimestamps(this@MainActivity)
-                    val committedText = committed.joinToString("\n\n") {
-                        if (showTimes) {
-                            "[${TextExport.formatClock(it.startSec)}] ${it.text}"
-                        } else {
-                            it.text
-                        }
-                    }
-                    val partialText = partial.joinToString(" ") { it.text }
-                    liveText.text = when {
-                        committedText.isEmpty() -> partialText
-                        partialText.isEmpty() -> committedText
-                        else -> "$committedText\n\n$partialText"
-                    }
-                }
-            }
-
-            override fun onFinished(transcript: Transcript?) {
-                runOnUiThread {
-                    liveToggleButton.isEnabled = true
-                    liveToggleButton.text = "Bắt đầu ghi"
-                    liveLevel.progress = 0
-                    if (transcript != null) {
-                        liveStatus.text = "Đã lưu vào lịch sử."
-                        showTranscript(transcript)
-                    } else {
-                        liveStatus.text = "Không nghe thấy lời nói rõ trong bản ghi."
-                    }
-                }
-            }
-
-            override fun onError(message: String) {
-                runOnUiThread {
-                    liveToggleButton.isEnabled = true
-                    liveToggleButton.text = "Bắt đầu ghi"
-                    liveStatus.text = message
-                }
-            }
-        }, finalBeam = AppSettings.beam(this))
-        liveRecorder = recorder
+        // applicationContext: phiên ghi sống ngoài Activity nên không giữ
+        // tham chiếu giao diện cũ khi Activity bị tạo lại.
+        val recorder = LiveRecorder(
+            applicationContext, langChoice, liveListener(),
+            finalBeam = AppSettings.beam(this),
+        )
+        LiveSession.recorder = recorder
         recorder.start()
     }
 
@@ -1632,5 +1790,26 @@ class MainActivity : Activity() {
         private const val REQUEST_EXPORT = 2002
         private const val REQUEST_MIC = 2003
         private const val REQUEST_NOTIFICATIONS = 2004
+
+        // Bề rộng tối đa cột nội dung ở màn trong máy gập/màn rộng (dp):
+        // đủ rộng đọc thoải mái mà không kéo giãn thẻ/nút xấu như điện thoại.
+        private const val MAX_CONTENT_WIDTH_DP = 720
+
+        // Khóa lưu trạng thái giao diện khi Activity bị tạo lại.
+        private const val KEY_TAB = "state_tab"
+        private const val KEY_LANG = "state_lang"
+        private const val KEY_LINK_TEXT = "state_link_text"
+        private const val KEY_TRANSCRIPT_ID = "state_transcript_id"
+        private const val KEY_SCROLL_Y = "state_scroll_y"
+        private const val KEY_PREVIEW_SOURCE = "state_preview_source"
+        private const val KEY_PREVIEW_TITLE = "state_preview_title"
+        private const val KEY_PREVIEW_UPLOADER = "state_preview_uploader"
+        private const val KEY_PREVIEW_DURATION = "state_preview_duration"
+        private const val KEY_PREVIEW_THUMBNAIL = "state_preview_thumbnail"
+        private const val KEY_PREVIEW_DOWNLOAD = "state_preview_download"
+        private const val KEY_PREVIEW_EXTENSION = "state_preview_extension"
+        private const val KEY_PREVIEW_SERVICE = "state_preview_service"
+        private const val KEY_PREVIEW_FORMAT = "state_preview_format"
+        private const val KEY_PREVIEW_SIZE = "state_preview_size"
     }
 }

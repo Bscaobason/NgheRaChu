@@ -35,6 +35,19 @@ class TranscriptStore(context: Context) {
         }.sortedByDescending { it.createdAtMillis }
     }
 
+    /** Đọc một mục theo id (khôi phục kết quả đang xem sau khi tạo lại Activity). */
+    @Synchronized
+    fun get(id: String): Transcript? {
+        if (id.isBlank() || id.contains('/') || id.contains('\\')) return null
+        val file = File(dir, "$id.json")
+        if (!file.isFile) return null
+        return try {
+            fromJson(JSONObject(file.readText()))
+        } catch (_: Exception) {
+            null
+        }
+    }
+
     @Synchronized
     fun delete(id: String) {
         File(dir, "$id.json").delete()
