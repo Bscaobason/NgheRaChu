@@ -77,10 +77,6 @@ android {
         // NewPipeExtractor dùng API Java mới hơn Android cũ (minSdk 26 < 33)
         isCoreLibraryDesugaringEnabled = true
     }
-    kotlinOptions {
-        jvmTarget = "17"
-    }
-
     packaging {
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
@@ -93,6 +89,20 @@ android {
     androidResources {
         noCompress += "gz"
     }
+}
+
+// Kotlin 2.1 không còn đọc android.kotlinOptions như trước: ghim JVM target
+// 17 tường minh cho cả Kotlin lẫn Java để không lệch nhau (build #4 đỏ vì
+// Kotlin lấy 21 theo JDK máy build còn Java lấy 1.8 mặc định).
+kotlin {
+    compilerOptions {
+        jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
+    }
+}
+
+tasks.withType<JavaCompile>().configureEach {
+    sourceCompatibility = JavaVersion.VERSION_17.toString()
+    targetCompatibility = JavaVersion.VERSION_17.toString()
 }
 
 dependencies {
