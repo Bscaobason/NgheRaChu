@@ -1,0 +1,25 @@
+NgheRaChữ
+Copyright (C) 2026 Cao Bá Sơn
+Giấy phép: GPL-3.0-or-later (xem LICENSE)
+
+Thành phần của bên thứ ba được dùng trong app:
+
+1. TinyASR — thư viện nhận dạng giọng nói và các gói model ngôn ngữ
+   (vi, en-ru-uk, tinylid) của Telegram / dkaraush.
+   Nguồn: https://github.com/dkaraush/tinyasr
+          https://huggingface.co/TelegramMessenger/TinyASR
+   Commit upstream đã ghim: 8bdecc4d2bdd3eb53f3c7961372f8b102ea86dd0
+   Giấy phép: GNU General Public License v3.0 or later (GPL-3.0-or-later),
+   kèm điều khoản bổ sung cho kho ứng dụng của upstream.
+
+2. Silero VAD — model phát hiện tiếng nói (silero_vad.onnx).
+   Nguồn: https://github.com/snakers4/silero-vad
+   Giấy phép: MIT License.
+
+3. NewPipeExtractor v0.27.2 — thư viện lấy luồng audio từ YouTube,
+   SoundCloud, PeerTube, Bandcamp (chỉ khi người dùng dán/chia sẻ link).
+   Nguồn: https://github.com/TeamNewPipe/NewPipeExtractor
+   Giấy phép: GNU General Public License v3.0 (GPL-3.0).
+
+Model được CI tải về và nhúng vào APK khi build; mã nguồn app này cùng
+script build được công khai để người nhận APK có thể tự build lại.

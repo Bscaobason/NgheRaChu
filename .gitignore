@@ -1,0 +1,31 @@
+*.iml
+.gradle/
+build/
+app/build/
+local.properties
+.idea/
+captures/
+.externalNativeBuild/
+.cxx/
+
+# Model TinyASR: CI tải về, không commit vào repo
+app/src/main/assets/models/*.gz
+app/src/main/assets/models/*.tzf
+app/src/main/assets/models/*.onnx
+app/src/main/assets/models/*.bin
+
+# Thư viện native + header upstream: CI clone/build rồi chép vào
+app/src/main/cpp/prebuilt/
+app/src/main/cpp/include/
+
+# Khóa ký: tuyệt đối không commit (repo public)
+*.keystore
+*.jks
+*.p12
+keystore.properties
+
+*.apk
+*.aab
+
+# Bản clone upstream khi build native
+.tinyasr-upstream/
