@@ -25,8 +25,8 @@ android {
         applicationId = "com.basoncao.ngherachu"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = 2
+        versionName = "1.1.0"
 
         // Chỉ arm64-v8a: thư viện TinyASR build cho aarch64-linux-android.
         ndk {
@@ -111,6 +111,9 @@ dependencies {
     // Lấy luồng audio-only từ YouTube/SoundCloud/PeerTube/Bandcamp (GPL-3.0).
     // Bản ổn định mới nhất kiểm chứng 29/12/2026: v0.27.2 (19/12/2026).
     implementation("com.github.teamnewpipe:NewPipeExtractor:v0.27.2")
+    // Dịch offline trên máy (model tải lần đầu khi dùng, ~30 MB/ngôn ngữ).
+    // Kiểm chứng 29/12/2026: bản ổn định 17.0.3 theo tài liệu ML Kit.
+    implementation("com.google.mlkit:translate:17.0.3")
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs_nio:2.1.5")
     testImplementation("junit:junit:4.13.2")
 }
