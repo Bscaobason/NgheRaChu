@@ -72,6 +72,14 @@
             </intent-filter>
         </activity>
 
+        <!-- Xem trực tiếp: toàn màn hình ngang, gập/mở giữ vị trí phát -->
+        <activity
+            android:name=".PlayerActivity"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|keyboard|density|navigation"
+            android:exported="false"
+            android:resizeableActivity="true"
+            android:screenOrientation="sensorLandscape" />
+
         <service
             android:name=".TranscribeService"
             android:exported="false"
