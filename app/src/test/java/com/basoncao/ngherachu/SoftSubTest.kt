@@ -119,8 +119,8 @@ class SoftSubTest {
 
     @Test
     fun addSubtitleTrackMoovLast() {
-        val input = File.createTempFile("in", ".mp4")
-        val output = File.createTempFile("out", ".mp4")
+        val input = File.createTempFile("input-", ".mp4")
+        val output = File.createTempFile("output-", ".mp4")
         try {
             input.writeBytes(syntheticMp4(moovFirst = false))
             val cues = TextExport.subtitleCues(transcript(), SubtitleMode.TRANSLATED)
@@ -139,8 +139,8 @@ class SoftSubTest {
 
     @Test
     fun addSubtitleTrackMoovFirstAdjustsStco() {
-        val input = File.createTempFile("in", ".mp4")
-        val output = File.createTempFile("out", ".mp4")
+        val input = File.createTempFile("input-", ".mp4")
+        val output = File.createTempFile("output-", ".mp4")
         try {
             val original = syntheticMp4(moovFirst = true)
             input.writeBytes(original)
