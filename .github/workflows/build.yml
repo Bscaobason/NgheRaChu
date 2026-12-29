@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 env:
   # Commit TinyASR upstream đã ghim (kiểm chứng 29/12/2026).
@@ -134,3 +134,19 @@ jobs:
           name: NgheRaChu-1.0.0
           path: NgheRaChu-1.0.0.apk
           if-no-files-found: error
+
+      # Chỉ phát hành khi chạy tay (workflow_dispatch) để push thường
+      # không tự tạo release. Cập nhật trong app đọc release mới nhất này.
+      - name: Phát hành GitHub Release v1.0.0
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view v1.0.0 >/dev/null 2>&1; then
+            gh release upload v1.0.0 NgheRaChu-1.0.0.apk --clobber
+          else
+            gh release create v1.0.0 NgheRaChu-1.0.0.apk \
+              --title "NgheRaChữ 1.0.0" \
+              --notes "Chuyển video, audio và link YouTube tiếng Anh/tiếng Việt thành văn bản ngay trên điện thoại (TinyASR offline, nhúng sẵn 2 model Anh–Việt). Ghi trực tiếp, xuất TXT/SRT, lịch sử, cài đặt, cập nhật trong app, tối ưu máy gập."
+          fi
+          gh release view v1.0.0 --json url,assets
