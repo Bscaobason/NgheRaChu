@@ -17,12 +17,19 @@ env:
 
 jobs:
   build:
-    name: Build NgheRaChu-1.0.0.apk
+    name: Build APK NgheRaChữ
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+
+      - name: Đọc phiên bản từ Gradle
+        run: |
+          VERSION="$(grep -oE 'versionName = "[^"]+"' app/build.gradle.kts | head -1 | cut -d'"' -f2)"
+          if [ -z "$VERSION" ]; then echo "::error::Không đọc được versionName"; exit 1; fi
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          echo "Phiên bản: $VERSION"
 
       - name: Cài JDK 17
         uses: actions/setup-java@v4
@@ -122,31 +129,31 @@ jobs:
       - name: Build APK release ký cố định
         run: |
           gradle assembleRelease --stacktrace
-          cp app/build/outputs/apk/release/app-release.apk NgheRaChu-1.0.0.apk
-          ls -lh NgheRaChu-1.0.0.apk
+          cp app/build/outputs/apk/release/app-release.apk "NgheRaChu-${VERSION}.apk"
+          ls -lh "NgheRaChu-${VERSION}.apk"
 
       - name: Kiểm chứng APK (model, arm64, quyền, endpoint)
-        run: bash scripts/verify-apk.sh NgheRaChu-1.0.0.apk
+        run: bash scripts/verify-apk.sh "NgheRaChu-${VERSION}.apk"
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: NgheRaChu-1.0.0
-          path: NgheRaChu-1.0.0.apk
+          name: NgheRaChu-${{ env.VERSION }}
+          path: NgheRaChu-${{ env.VERSION }}.apk
           if-no-files-found: error
 
       # Chỉ phát hành khi chạy tay (workflow_dispatch) để push thường
       # không tự tạo release. Cập nhật trong app đọc release mới nhất này.
-      - name: Phát hành GitHub Release v1.0.0
+      - name: Phát hành GitHub Release theo phiên bản
         if: github.event_name == 'workflow_dispatch'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if gh release view v1.0.0 >/dev/null 2>&1; then
-            gh release upload v1.0.0 NgheRaChu-1.0.0.apk --clobber
+          if gh release view "v${VERSION}" >/dev/null 2>&1; then
+            gh release upload "v${VERSION}" "NgheRaChu-${VERSION}.apk" --clobber
           else
-            gh release create v1.0.0 NgheRaChu-1.0.0.apk \
-              --title "NgheRaChữ 1.0.0" \
-              --notes "Chuyển video, audio và link YouTube tiếng Anh/tiếng Việt thành văn bản ngay trên điện thoại (TinyASR offline, nhúng sẵn 2 model Anh–Việt). Ghi trực tiếp, xuất TXT/SRT, lịch sử, cài đặt, cập nhật trong app, tối ưu máy gập."
+            gh release create "v${VERSION}" "NgheRaChu-${VERSION}.apk" \
+              --title "NgheRaChữ ${VERSION}" \
+              --notes "Chuyển video, audio và link YouTube tiếng Anh/tiếng Việt thành văn bản ngay trên điện thoại (TinyASR offline, nhúng sẵn 2 model Anh–Việt). Dịch Anh–Việt bằng ML Kit offline hoặc Gemini (API key riêng), đọc bản dịch và ghép vào video thành MP4 lồng tiếng. Ghi trực tiếp, xuất TXT/SRT, lịch sử, cài đặt, cập nhật trong app, tối ưu máy gập."
           fi
-          gh release view v1.0.0 --json url,assets
+          gh release view "v${VERSION}" --json url,assets
