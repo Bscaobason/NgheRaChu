@@ -18,7 +18,7 @@ val hasReleaseSigning = keystorePath != null && File(keystorePath).isFile &&
 
 android {
     namespace = "com.basoncao.ngherachu"
-    compileSdk = 35
+    compileSdk = 36
     ndkVersion = "27.2.12479018"
 
     defaultConfig {
