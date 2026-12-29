@@ -29,12 +29,12 @@ if [ ! -x "$CLANG" ]; then
 fi
 
 WORK="${TINYASR_WORKDIR:-$PWD/.tinyasr-upstream}"
-if [ ! -d "$WORK/.git" ]; then
-  # Clone nông + sparse: chỉ cần src/ + include/ + Cargo.toml,
-  # tránh tải toàn bộ model trong repo upstream (rất nặng).
-  git clone --depth 1 --filter=blob:none --sparse \
-    https://github.com/dkaraush/tinyasr.git "$WORK"
-fi
+# Luôn clone mới: cache CI có thể khôi phục thư mục dở dang làm git lỗi 128.
+rm -rf "$WORK"
+# Clone nông + sparse: chỉ cần src/ + include/ + Cargo.toml,
+# tránh tải toàn bộ model trong repo upstream (rất nặng).
+git clone --depth 1 --filter=blob:none --sparse \
+  https://github.com/dkaraush/tinyasr.git "$WORK"
 cd "$WORK"
 git sparse-checkout set src include
 git fetch --depth 1 origin "$TINYASR_COMMIT"
