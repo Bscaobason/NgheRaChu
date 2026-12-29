@@ -7,7 +7,7 @@ offline ngay, âm thanh và văn bản không rời khỏi điện thoại. Mạ
 khi dán link để tải nội dung, hoặc kiểm tra/tải bản cập nhật.
 Mã nguồn: https://github.com/Bscaobason/NgheRaChu
 
-## Tính năng (bản 1.0.0)
+## Tính năng (bản 1.1.0)
 
 - **Chọn file** video/audio từ máy (MP4, MKV, MOV, WebM, MP3, M4A, AAC,
   OGG, Opus, WAV, FLAC… tùy bộ giải mã của máy), hoặc **chia sẻ file** từ
@@ -19,6 +19,16 @@ Mã nguồn: https://github.com/Bscaobason/NgheRaChu
   vào lịch sử.
 - **Kết quả** có mốc thời gian từng đoạn; sao chép, chia sẻ, xuất **TXT**
   và phụ đề **SRT**.
+- **Dịch Anh ↔ Việt** từng đoạn, chuyển đổi trong Cài đặt:
+  **Offline ML Kit** (dịch trên máy, lần đầu cần mạng tải model khoảng
+  30 MB) hoặc **Gemini** bằng API key riêng (key lưu mã hóa Android
+  Keystore; văn bản đoạn được gửi lên Google để dịch, dịch hay hơn và
+  hiểu thuật ngữ). Xuất **SRT bản dịch** và **SRT song ngữ**.
+- **Tạo video lồng tiếng**: từ kết quả link YouTube hoặc file video,
+  app tải luồng hình H264 khoảng 720p, đọc bản dịch bằng giọng TTS của
+  máy (tự chỉnh tốc độ theo từng đoạn), ghép tiếng vào video không nén
+  lại hình, xuất **MP4 + SRT song ngữ** vào `Downloads/NgheRaChu`.
+  Chọn giữ tiếng gốc nhỏ ở nền (khoảng 15%) hoặc thay hẳn trong Cài đặt.
 - **Dán link video/audio**: YouTube (kể cả Shorts, live đã kết thúc),
   SoundCloud, PeerTube, Bandcamp qua
   [NewPipeExtractor](https://github.com/TeamNewPipe/NewPipeExtractor)
@@ -40,7 +50,7 @@ Mã nguồn: https://github.com/Bscaobason/NgheRaChu
 
 ## Cài đặt
 
-Tải `NgheRaChu-1.0.0.apk` (khoảng 75–85 MB do nhúng hai model) và cài trực
+Tải `NgheRaChu-1.1.0.apk` (khoảng 75–85 MB do nhúng hai model) và cài trực
 tiếp. Lần dùng đầu tiên app giải nén model vào bộ nhớ trong, mất vài giây.
 Các bản sau ký cùng khóa nên cài đè được, không cần gỡ app và không mất
 lịch sử.
@@ -65,12 +75,15 @@ lịch sử.
 
 ## Riêng tư
 
-- Không tài khoản, không máy chủ nhận dạng. Quyền `INTERNET` chỉ dùng cho
-  hai việc: tải nội dung từ link người dùng dán/chia sẻ, và kiểm tra/tải
-  bản cập nhật từ GitHub Release khi người dùng bấm hoặc bật tự kiểm tra
-  trong Cài đặt.
-- Âm thanh ghi trực tiếp, file trên máy và văn bản kết quả không rời khỏi
-  điện thoại. File gốc không bị sửa; lịch sử chỉ nằm trong bộ nhớ riêng của app.
+- Không tài khoản, không máy chủ nhận dạng. Quyền `INTERNET` dùng cho:
+  tải nội dung từ link người dùng dán/chia sẻ, kiểm tra/tải bản cập nhật
+  từ GitHub Release, tải model dịch ML Kit lần đầu, và — chỉ khi người
+  dùng tự chọn dịch Gemini — gửi văn bản đoạn lên Google bằng API key
+  riêng của người dùng.
+- Âm thanh ghi trực tiếp và file trên máy không rời khỏi điện thoại.
+  Dịch ML Kit chạy offline trên máy. API key Gemini lưu mã hóa bằng
+  Android Keystore, không ghi log. File gốc không bị sửa; lịch sử chỉ
+  nằm trong bộ nhớ riêng của app.
 - Xóa app là xóa luôn lịch sử.
 
 ## Build từ mã nguồn
@@ -84,11 +97,11 @@ Model và thư viện native không nằm trong repo; CI (GitHub Actions,
    `TelegramMessenger/TinyASR` vào assets (`scripts/fetch-models.sh`).
 3. Chạy unit test, build APK release, kiểm chứng APK đủ model + arm64 +
    quyền đúng thiết kế + mã nguồn không có endpoint lạ ngoài GitHub cập
-   nhật (`scripts/verify-apk.sh`).
+   nhật và endpoint Gemini (`scripts/verify-apk.sh`).
 
-Ký bản phát hành để cài đè: đặt GitHub Secrets `ANDROID_KEYSTORE_B64_1` +
-`ANDROID_KEYSTORE_B64_2` (keystore mã hóa base64, chia hai nửa để tránh bị
-cắt khi nhập qua trình duyệt), `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`,
+Ký bản phát hành để cài đè: đặt GitHub Secrets `ANDROID_KEYSTORE_B64_1` …
+`ANDROID_KEYSTORE_B64_8` (keystore mã hóa base64, chia 8 phần để tránh bị
+cắt/hỏng khi nhập qua trình duyệt), `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`,
 `ANDROID_KEY_PASSWORD`. **Thiếu secrets thì CI dừng build release** để tránh
 ký sai khóa ngay từ bản đầu. **Không bao giờ commit keystore/mật khẩu vào repo.**
 
