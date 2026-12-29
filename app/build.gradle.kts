@@ -25,8 +25,8 @@ android {
         applicationId = "com.basoncao.ngherachu"
         minSdk = 26
         targetSdk = 35
-        versionCode = 3
-        versionName = "1.2.0"
+        versionCode = 4
+        versionName = "1.3.0"
 
         // Chỉ arm64-v8a: thư viện TinyASR build cho aarch64-linux-android.
         ndk {
@@ -120,6 +120,10 @@ dependencies {
     // Giải nén gói giọng Piper .tar.bz2 trong app (Apache-2.0,
     // bản ổn định 1.28.0 kiểm chứng 29/12/2026).
     implementation("org.apache.commons:commons-compress:1.28.0")
+    // Trình phát xem trực tiếp trong app (Apache-2.0). Media3 ổn định
+    // 1.11.2 kiểm chứng 29/12/2026 (phát hành 21/12/2026).
+    implementation("androidx.media3:media3-exoplayer:1.11.2")
+    implementation("androidx.media3:media3-ui:1.11.2")
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs_nio:2.1.5")
     testImplementation("junit:junit:4.13.2")
 }
