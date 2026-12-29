@@ -27,9 +27,14 @@ Mã nguồn: https://github.com/Bscaobason/NgheRaChu
   bong bóng hiện mốc thời gian + phần trăm, thả tay tự mờ.
 - **Dịch Anh ↔ Việt** từng đoạn, chuyển đổi trong Cài đặt:
   **Offline ML Kit** (dịch trên máy, lần đầu cần mạng tải model khoảng
-  30 MB) hoặc **Gemini** bằng API key riêng (key lưu mã hóa Android
-  Keystore; văn bản đoạn được gửi lên Google để dịch, dịch hay hơn và
-  hiểu thuật ngữ). Xuất **SRT bản dịch** và **SRT song ngữ**.
+  30 MB) hoặc **Gemini 3.5 Flash-Lite** bằng API key riêng (tự chuyển
+  3.1 Flash-Lite nếu tài khoản chưa được cấp model 3.5; lưu được **nhiều
+  API key**, key hết hạn mức/không hợp lệ app tự chuyển sang key khác
+  (mỗi key chỉ thử một lần trong một lượt dịch, key lỗi bị bỏ qua luôn)
+  và nhớ key dùng được gần nhất; key lưu mã hóa Android Keystore, chỉ hiện
+  4 ký tự cuối; văn bản đoạn được gửi lên Google để dịch, dịch hay hơn và
+  hiểu thuật ngữ). Hạn mức Gemini tính theo dự án Google: nhiều key cùng
+  một dự án vẫn chung hạn mức. Xuất **SRT bản dịch** và **SRT song ngữ**.
 - **Tạo video**: từ kết quả link YouTube hoặc file video, app tải luồng
   hình H264 theo **chất lượng chọn trong Cài đặt
   (360p/480p/720p/1080p/Cao nhất**, mặc định 720p; file local giữ nguyên),
@@ -54,9 +59,13 @@ Mã nguồn: https://github.com/Bscaobason/NgheRaChu
   (video phát trực tiếp, chất lượng theo Cài đặt), phải nhận dạng xong
   trước và dịch xong mới có tiếng lồng — app không dịch thời gian thực.
 - **Giọng đọc** chọn riêng cho tiếng Việt đích và English đích trong
-  Cài đặt → Dịch & lồng tiếng → Giọng đọc, có nút nghe thử:
-  **Giọng hệ thống** (liệt kê giọng TTS của máy, nam/nữ, offline/cần
-  mạng; giọng đã chọn biến mất thì dùng mặc định) hoặc **Piper ONNX**
+  Cài đặt → Dịch & lồng tiếng → Giọng đọc. Mỗi ngôn ngữ chỉ hiện một
+  hàng gọn (giọng đang chọn + Nghe thử + Đổi giọng); bấm **Đổi giọng**
+  mở hộp thoại danh sách cuộn được, bấm một giọng là chọn và nghe thử
+  luôn. **Giọng hệ thống** (giọng TTS của máy, nhãn kèm mã giọng gốc
+  như `vif`/`gft`/`sfg` để phân biệt từng giọng, nam/nữ nếu biết,
+  offline/cần mạng; giọng đã chọn biến mất thì dùng mặc định) hoặc
+  **Piper ONNX**
   (giọng AI offline qua sherpa-onnx v1.13.8, tải một lần khoảng
   67 MB/giọng, có tiến độ/hủy/xóa, tôn trọng tùy chọn chỉ tải Wi-Fi).
   Giọng Piper: tiếng Việt **Vais1000** nữ miền Bắc (dữ liệu VAIS-1000,
@@ -68,7 +77,11 @@ Mã nguồn: https://github.com/Bscaobason/NgheRaChu
   app liệt kê các cặp giọng và tải từng giọng (tiến độ/hủy, tôn trọng
   chỉ-tải-Wi-Fi). Giọng nhập dùng dữ liệu phát âm dùng chung của giọng
   chuẩn đã tải; người dùng tự chịu trách nhiệm về quyền sử dụng giọng
-  mình nhập.
+  mình nhập. Giọng nhập được app tự đóng metadata sherpa vào file
+  `.onnx` (giọng Piper thô thiếu metadata làm sherpa-onnx thoát ở
+  native) và kiểm tra hợp lệ trước khi mở, lỗi hiện thông báo rõ
+  thay vì văng app; **Nhật ký lỗi giọng đọc** trong Cài đặt ghi giai
+  đoạn mở/tạo tiếng gần nhất để chẩn đoán.
 - **Phụ đề mềm (softsub)**: chọn Không ghép / Phụ đề bản dịch / Phụ đề
   song ngữ / Phụ đề gốc trong Cài đặt. Phụ đề là track chữ `tx3g`
   tắt/bật được trong video xuất ra, **không hardsub**. VLC và MX Player
@@ -85,7 +98,8 @@ Mã nguồn: https://github.com/Bscaobason/NgheRaChu
 - **Lịch sử** lưu ngay trên máy: mở lại, xóa từng mục, mở link gốc
   (chỉ hiện khi bản ghi thật sự có link). Nút **Xóa bản ghi** ngay trên
   thẻ kết quả để xóa luôn, không cần vào Lịch sử.
-- **Cài đặt đầy đủ**: ngôn ngữ mặc định, chất lượng/beam, hiện mốc thời
+- **Cài đặt đầy đủ**: chất lượng/beam, hiện mốc thời (ngôn ngữ chọn ở
+  thanh đầu màn hình, app nhớ lựa chọn cho lần mở sau),
   gian, tự kiểm tra cập nhật, chỉ tải khi Wi-Fi (link + model), giữ/xóa
   file tạm, quản lý model (tải thêm/xóa từng ngôn ngữ) và lịch sử,
   quyền micro. Màn **Giới thiệu** ghi rõ nguồn
@@ -100,7 +114,7 @@ Mã nguồn: https://github.com/Bscaobason/NgheRaChu
 
 Tải `NgheRaChu-1.2.0.apk` (nhẹ, khoảng 15–25 MB vì không nhúng model) và
 cài trực tiếp. Lần đầu mở app, bấm tải model tiếng Việt / English / cả hai
-ở thẻ “Model nhận dạng” (cần mạng; bật “Chỉ tải khi có Wi-Fi” trong Cài
+trong Cài đặt → Model nhận dạng (cần mạng; bật “Chỉ tải khi có Wi-Fi” trong Cài
 đặt nếu muốn tránh dữ liệu di động).
 Các bản sau ký cùng khóa nên cài đè được, không cần gỡ app và không mất
 lịch sử.
@@ -132,8 +146,8 @@ lịch sử.
   dùng tự chọn dịch Gemini — gửi văn bản đoạn lên Google bằng API key
   riêng của người dùng.
 - Âm thanh ghi trực tiếp và file trên máy không rời khỏi điện thoại.
-  Dịch ML Kit chạy offline trên máy. API key Gemini lưu mã hóa bằng
-  Android Keystore, không ghi log. File gốc không bị sửa; lịch sử chỉ
+  Dịch ML Kit chạy offline trên máy. Các API key Gemini lưu mã hóa bằng
+  Android Keystore, không ghi log, không hiện đầy đủ. File gốc không bị sửa; lịch sử chỉ
   nằm trong bộ nhớ riêng của app.
 - Xóa app là xóa luôn lịch sử.
 
