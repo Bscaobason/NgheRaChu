@@ -76,14 +76,26 @@ jobs:
         env:
           ANDROID_KEYSTORE_B64_1: ${{ secrets.ANDROID_KEYSTORE_B64_1 }}
           ANDROID_KEYSTORE_B64_2: ${{ secrets.ANDROID_KEYSTORE_B64_2 }}
+          ANDROID_KEYSTORE_B64_3: ${{ secrets.ANDROID_KEYSTORE_B64_3 }}
+          ANDROID_KEYSTORE_B64_4: ${{ secrets.ANDROID_KEYSTORE_B64_4 }}
+          ANDROID_KEYSTORE_B64_5: ${{ secrets.ANDROID_KEYSTORE_B64_5 }}
+          ANDROID_KEYSTORE_B64_6: ${{ secrets.ANDROID_KEYSTORE_B64_6 }}
+          ANDROID_KEYSTORE_B64_7: ${{ secrets.ANDROID_KEYSTORE_B64_7 }}
+          ANDROID_KEYSTORE_B64_8: ${{ secrets.ANDROID_KEYSTORE_B64_8 }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           if [ -n "$ANDROID_KEYSTORE_B64_1" ] && [ -n "$ANDROID_KEYSTORE_B64_2" ] \
+             && [ -n "$ANDROID_KEYSTORE_B64_3" ] && [ -n "$ANDROID_KEYSTORE_B64_4" ] \
+             && [ -n "$ANDROID_KEYSTORE_B64_5" ] && [ -n "$ANDROID_KEYSTORE_B64_6" ] \
+             && [ -n "$ANDROID_KEYSTORE_B64_7" ] && [ -n "$ANDROID_KEYSTORE_B64_8" ] \
              && [ -n "$ANDROID_KEYSTORE_PASSWORD" ] \
              && [ -n "$ANDROID_KEY_ALIAS" ] && [ -n "$ANDROID_KEY_PASSWORD" ]; then
-            printf '%s%s' "$ANDROID_KEYSTORE_B64_1" "$ANDROID_KEYSTORE_B64_2" \
+            printf '%s%s%s%s%s%s%s%s' "$ANDROID_KEYSTORE_B64_1" "$ANDROID_KEYSTORE_B64_2" \
+              "$ANDROID_KEYSTORE_B64_3" "$ANDROID_KEYSTORE_B64_4" \
+              "$ANDROID_KEYSTORE_B64_5" "$ANDROID_KEYSTORE_B64_6" \
+              "$ANDROID_KEYSTORE_B64_7" "$ANDROID_KEYSTORE_B64_8" \
               | base64 -d > "$RUNNER_TEMP/ngherachu-keystore.p12"
             # Chẩn đoán khóa ký: chỉ in dung lượng + vân tay file (không lộ bí mật)
             wc -c "$RUNNER_TEMP/ngherachu-keystore.p12"
@@ -100,7 +112,7 @@ jobs:
             } >> "$GITHUB_ENV"
             echo "Có secrets khóa ký: sẽ build release ký cố định, cài đè được."
           else
-            echo "::error::Thiếu GitHub Secrets khóa ký (ANDROID_KEYSTORE_B64_1/ANDROID_KEYSTORE_B64_2/ANDROID_KEYSTORE_PASSWORD/ANDROID_KEY_ALIAS/ANDROID_KEY_PASSWORD). Dừng build release để tránh ký sai khóa: bản đầu phải ký khóa cố định thì các bản cập nhật trong app mới cài đè được. Hãy đặt đủ 5 secrets rồi chạy lại."
+            echo "::error::Thiếu GitHub Secrets khóa ký (ANDROID_KEYSTORE_B64_1..8/ANDROID_KEYSTORE_PASSWORD/ANDROID_KEY_ALIAS/ANDROID_KEY_PASSWORD). Dừng build release để tránh ký sai khóa: bản đầu phải ký khóa cố định thì các bản cập nhật trong app mới cài đè được. Hãy đặt đủ 11 secrets rồi chạy lại."
             exit 1
           fi
 
