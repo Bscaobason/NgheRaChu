@@ -1,0 +1,78 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- Ghi trực tiếp bằng micro -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <!-- Chạy nền khi xử lý file dài -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <!-- Thông báo tiến độ (Android 13+) -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- INTERNET chỉ dùng cho: (1) kiểm tra/tải cập nhật từ GitHub Release
+         Bscaobason/NgheRaChu khi người dùng bấm hoặc bật tự kiểm tra;
+         (2) tải nội dung từ link người dùng dán/chia sẻ (YouTube, link media
+         trực tiếp...). Nhận dạng chạy hoàn toàn trên máy; âm thanh ghi trực
+         tiếp, file local và văn bản kết quả không bao giờ rời điện thoại. -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Biết đang dùng Wi-Fi hay dữ liệu di động cho tùy chọn tải link -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- Cài APK cập nhật đã tải qua trình cài đặt hệ thống -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+
+    <uses-feature
+        android:name="android.hardware.microphone"
+        android:required="false" />
+
+    <application
+        android:allowBackup="false"
+        android:icon="@mipmap/ic_launcher"
+        android:label="@string/app_name"
+        android:roundIcon="@mipmap/ic_launcher_round"
+        android:supportsRtl="true"
+        android:theme="@style/Theme.NgheRaChu">
+
+        <activity
+            android:name=".MainActivity"
+            android:configChanges="orientation|screenSize|keyboardHidden|uiMode"
+            android:exported="true"
+            android:launchMode="singleTop"
+            android:windowSoftInputMode="adjustResize">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <!-- Mở file audio/video bằng NgheRaChữ -->
+            <intent-filter android:label="@string/open_with_label">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="audio/*" />
+                <data android:mimeType="video/*" />
+            </intent-filter>
+            <!-- Chia sẻ file audio/video sang NgheRaChữ -->
+            <intent-filter android:label="@string/open_with_label">
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="audio/*" />
+                <data android:mimeType="video/*" />
+            </intent-filter>
+            <!-- Chia sẻ link (YouTube, media trực tiếp...) dạng text sang NgheRaChữ -->
+            <intent-filter android:label="@string/open_with_label">
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
+        </activity>
+
+        <service
+            android:name=".TranscribeService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
+
+        <!-- Cấp file APK cập nhật trong cache cho trình cài đặt hệ thống -->
+        <provider
+            android:name=".ApkFileProvider"
+            android:authorities="com.basoncao.ngherachu.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true" />
+    </application>
+</manifest>
