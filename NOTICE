@@ -48,3 +48,5 @@ script build được công khai để người nhận APK có thể tự build 
 Google ML Kit Translate (com.google.mlkit:translate) is used for
 on-device translation; subject to Google ML Kit Terms of Service.
 Android TextToSpeech voices are provided by the device.
+
+AndroidX Media3 (ExoPlayer) — Apache License 2.0.

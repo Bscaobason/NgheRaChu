@@ -10,7 +10,7 @@ cũ thì model đã có sẵn trên máy được dùng luôn, không tải lạ
 dùng khi dán link để tải nội dung, hoặc kiểm tra/tải bản cập nhật.
 Mã nguồn: https://github.com/Bscaobason/NgheRaChu
 
-## Tính năng (bản 1.2.0)
+## Tính năng (bản 1.3.0)
 
 - **Chọn file** video/audio từ máy (MP4, MKV, MOV, WebM, MP3, M4A, AAC,
   OGG, Opus, WAV, FLAC… tùy bộ giải mã của máy), hoặc **chia sẻ file** từ
@@ -43,6 +43,16 @@ Mã nguồn: https://github.com/Bscaobason/NgheRaChu
   được khi xem trong VLC/MX Player; một số trình phát mặc định chỉ phát
   track đầu tiên). Tiếng gốc AAC được copy nguyên trạng, codec khác
   được chuyển sang AAC.
+- **Xem trực tiếp** trong app từ thẻ kết quả (bản ghi từ link YouTube
+  hoặc file local): video phát toàn màn hình ngang, phụ đề
+  song ngữ/bản dịch/gốc/tắt đè lên hình, tiếng chuyển giữa **Tiếng
+  lồng / Tiếng gốc / Lồng + gốc nhỏ** (tiếng gốc hạ còn khoảng 15%),
+  tua và tốc độ phát 0,75×–2×, gập/mở máy giữ vị trí. Tiếng lồng tổng
+  hợp theo đoạn bằng giọng đã chọn (hệ thống/Piper, kể cả giọng nhập),
+  lưu đệm trên máy và phát đồng bộ mốc đoạn — không cần ghép/xuất MP4
+  mới xem được; xuất SRT/MP4 vẫn giữ nguyên. Lưu ý: xem link cần mạng
+  (video phát trực tiếp, chất lượng theo Cài đặt), phải nhận dạng xong
+  trước và dịch xong mới có tiếng lồng — app không dịch thời gian thực.
 - **Giọng đọc** chọn riêng cho tiếng Việt đích và English đích trong
   Cài đặt → Dịch & lồng tiếng → Giọng đọc, có nút nghe thử:
   **Giọng hệ thống** (liệt kê giọng TTS của máy, nam/nữ, offline/cần
